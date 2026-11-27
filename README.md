@@ -3,6 +3,17 @@
 貸出用 PC の状態を定量的に評価し、総合スコアとランク（A〜D）を出すツールです。
 対象 PC で `pc-health.exe` を実行するだけで、収集 → 採点 → 結果表示・保存まで行います。
 
+## ダウンロード
+
+[Releases](https://github.com/r09-jp/pc-health-checker/releases/latest) から
+`pc-health-checker_vX.Y.Z_win64.zip` をダウンロードして展開してください。
+中身は `pc-health.exe`・`pc_health.toml`・`README.md` です。
+
+> **初回実行時の警告について**
+> 署名していない exe のため、「Windows によって PC が保護されました」（SmartScreen）と表示されることがあります。
+> 「詳細情報」→「実行」で起動できます。
+> 毎回表示されないようにするには、展開する**前に** zip ファイルを右クリック →「プロパティ」→「許可する」にチェックを入れてから展開してください。
+
 ## 使い方
 
 1. `pc-health.exe` と `pc_health.toml` を同じフォルダに置く（USB メモリや共有フォルダでも可）
@@ -95,6 +106,12 @@ Home/Pro と Enterprise/Education に分けて登録しています。新しい�
 - **最終パッチ適用日** は `Win32_QuickFixEngineering`（`Get-HotFix` と同じ情報）から取得しています
 - コード署名をしていないため、SmartScreen やウイルス対策ソフトが警告する場合があります。
   社内配布の際は除外設定やコード署名を検討してください
+
+## リリース手順（開発者向け）
+
+1. `Cargo.toml` の `version` を更新してコミット
+2. 同じ番号のタグを付けて push する（例: `git tag v0.2.0 && git push origin v0.2.0`）
+3. GitHub Actions が Windows 上でテスト・ビルドし、Releases に zip を添付します
 
 ## ソースからのビルド
 
