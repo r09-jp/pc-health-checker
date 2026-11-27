@@ -1,0 +1,263 @@
+//! 収集した生データと、評価用の値への変換（OS に依存しない部分）
+
+use crate::config::OsSupportConfig;
+use chrono::NaiveDate;
+use serde::Serialize;
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct DiskInfo {
+    pub name: String,
+    pub media_type: String,
+    pub bus_type: String,
+    pub size_gb: Option<f64>,
+    /// 0=Healthy, 1=Warning, 2=Unhealthy, 5=Unknown
+    pub health_status: Option<u32>,
+    pub operational_status: Vec<String>,
+    pub wear: Option<f64>,
+    pub temperature: Option<f64>,
+    pub temperature_max: Option<f64>,
+    pub read_errors_uncorrected: Option<f64>,
+    pub write_errors_uncorrected: Option<f64>,
+    pub power_on_hours: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct BatteryInfo {
+    pub present: bool,
+    pub design_mwh: Option<f64>,
+    pub full_charge_mwh: Option<f64>,
+    pub cycle_count: Option<f64>,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Facts {
+    pub collected_at: String,
+    pub tool_version: String,
+    pub is_admin: bool,
+    pub hostname: String,
+    pub manufacturer: Option<String>,
+    pub model: Option<String>,
+    pub serial: Option<String>,
+    pub os_caption: Option<String>,
+    pub os_build: Option<u32>,
+    pub os_is_enterprise: bool,
+    pub period_days: u32,
+    /// システムログに残っている最古のイベントからの日数
+    pub system_log_coverage_days: Option<f64>,
+    pub disks: Vec<DiskInfo>,
+    pub battery: BatteryInfo,
+    pub memory_gb: Option<f64>,
+    pub system_drive: String,
+    pub system_free_gb: Option<f64>,
+    pub system_size_gb: Option<f64>,
+    pub stability_index: Option<f64>,
+    pub boot_times_sec: Vec<f64>,
+    pub last_patch_date: Option<NaiveDate>,
+    pub last_patch_kb: Option<String>,
+    /// イベント件数（キー → 件数）。取得失敗は None
+    pub events: BTreeMap<String, Option<u64>>,
+    pub warnings: Vec<String>,
+}
+
+pub fn median(v: &[f64]) -> Option<f64> {
+    if v.is_empty() {
+        return None;
+    }
+    let mut s = v.to_vec();
+    s.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let n = s.len();
+    Some(if n % 2 == 1 { s[n / 2] } else { (s[n / 2 - 1] + s[n / 2]) / 2.0 })
+}
+
+/// OS がサポート中なら Some(true)。判定できなければ None
+pub fn os_supported(cfg: &OsSupportConfig, build: u32, enterprise: bool, today: NaiveDate) -> Option<bool> {
+    if let Some(b) = cfg.builds.iter().find(|b| b.build == build) {
+        let end = if enterprise { b.enterprise_end.unwrap_or(b.consumer_end) } else { b.consumer_end };
+        return Some(today <= end);
+    }
+    let max_known = cfg.builds.iter().map(|b| b.build).max()?;
+    if build > max_known && cfg.unknown_newer_build_is_supported {
+        return Some(true);
+    }
+    if build < max_known {
+        // 一覧より古い未登録ビルドはサポート終了とみなす
+        return Some(false);
+    }
+    None
+}
+
+impl Facts {
+    /// 評価に使う値（指標キー → 値）を作る
+    pub fn to_values(&self, os_cfg: &OsSupportConfig, today: NaiveDate) -> BTreeMap<String, Option<f64>> {
+        let mut v: BTreeMap<String, Option<f64>> = BTreeMap::new();
+        let disks = &self.disks;
+
+        // ディスク: 最も悪いものを採用
+        let health = disks
+            .iter()
+            .filter_map(|d| d.health_status)
+            .filter(|h| *h <= 2)
+            .max()
+            .map(|h| h as f64);
+        v.insert("disk_health".into(), health);
+        v.insert("disk_wear".into(), max_opt(disks.iter().map(|d| d.wear)));
+        let errs: Vec<f64> = disks
+            .iter()
+            .filter_map(|d| match (d.read_errors_uncorrected, d.write_errors_uncorrected) {
+                (None, None) => None,
+                (r, w) => Some(r.unwrap_or(0.0) + w.unwrap_or(0.0)),
+            })
+            .collect();
+        v.insert("disk_uncorrected_errors".into(), (!errs.is_empty()).then(|| errs.iter().sum()));
+        v.insert("power_on_hours".into(), max_opt(disks.iter().map(|d| d.power_on_hours)));
+
+        for key in [
+            "disk_events",
+            "bsod",
+            "unexpected_shutdown",
+            "whea_corrected",
+            "whea_fatal",
+            "ntfs_corruption",
+            "gpu_recovery",
+            "cpu_throttle",
+            "memory_exhaustion",
+            "wu_failures",
+        ] {
+            v.insert(key.into(), self.events.get(key).copied().flatten().map(|n| n as f64));
+        }
+
+        v.insert("stability_index".into(), self.stability_index);
+
+        let battery = if self.battery.present {
+            match (self.battery.full_charge_mwh, self.battery.design_mwh) {
+                (Some(f), Some(d)) if d > 0.0 && f > 0.0 => Some((f / d * 1000.0).round() / 10.0),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        v.insert("battery_health".into(), battery);
+
+        v.insert("memory_gb".into(), self.memory_gb);
+        v.insert("boot_time_sec".into(), median(&self.boot_times_sec).map(|s| (s * 10.0).round() / 10.0));
+        let free_pct = match (self.system_free_gb, self.system_size_gb) {
+            (Some(f), Some(s)) if s > 0.0 => Some((f / s * 1000.0).round() / 10.0),
+            _ => None,
+        };
+        v.insert("system_free_pct".into(), free_pct);
+
+        v.insert(
+            "days_since_patch".into(),
+            self.last_patch_date.map(|d| (today - d).num_days().max(0) as f64),
+        );
+        v.insert(
+            "os_supported".into(),
+            self.os_build
+                .and_then(|b| os_supported(os_cfg, b, self.os_is_enterprise, today))
+                .map(|s| if s { 1.0 } else { 0.0 }),
+        );
+        v
+    }
+}
+
+fn max_opt(it: impl Iterator<Item = Option<f64>>) -> Option<f64> {
+    it.flatten().fold(None, |acc, x| Some(acc.map_or(x, |a: f64| a.max(x))))
+}
+
+/// Win32_QuickFixEngineering.InstalledOn の文字列を日付に変換する
+/// 形式は環境により "11/12/2026" "2026/11/12" "20261112" や 16 進の FILETIME がある
+pub fn parse_installed_on(s: &str) -> Option<NaiveDate> {
+    let s = s.trim();
+    if s.is_empty() {
+        return None;
+    }
+    for fmt in ["%m/%d/%Y", "%Y/%m/%d", "%Y-%m-%d", "%Y%m%d", "%d.%m.%Y"] {
+        if let Ok(d) = NaiveDate::parse_from_str(s, fmt) {
+            return Some(d);
+        }
+    }
+    // 16 進 FILETIME（100ns 単位, 1601-01-01 起点）
+    if s.len() >= 15 && s.chars().all(|c| c.is_ascii_hexdigit()) {
+        let ft = u64::from_str_radix(s, 16).ok()?;
+        let secs = (ft / 10_000_000) as i64 - 11_644_473_600;
+        return chrono::DateTime::from_timestamp(secs, 0).map(|d| d.date_naive());
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+
+    fn d(s: &str) -> NaiveDate {
+        NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()
+    }
+
+    #[test]
+    fn os_support_by_edition() {
+        let c = Config::default_embedded().os_support;
+        let today = d("2026-11-27");
+        // 24H2: Home/Pro は終了、Enterprise はサポート中
+        assert_eq!(os_supported(&c, 26100, false, today), Some(false));
+        assert_eq!(os_supported(&c, 26100, true, today), Some(true));
+        assert_eq!(os_supported(&c, 26200, false, today), Some(true));
+        // 23H2 Enterprise も 2026-11-10 で終了
+        assert_eq!(os_supported(&c, 22631, true, today), Some(false));
+        // 未登録の新しいビルド
+        assert_eq!(os_supported(&c, 29000, false, today), Some(true));
+        // 未登録の古いビルド
+        assert_eq!(os_supported(&c, 22000, true, today), Some(false));
+    }
+
+    #[test]
+    fn installed_on_formats() {
+        assert_eq!(parse_installed_on("11/12/2026"), Some(d("2026-11-12")));
+        assert_eq!(parse_installed_on("2026/11/12"), Some(d("2026-11-12")));
+        assert_eq!(parse_installed_on("20261112"), Some(d("2026-11-12")));
+        assert_eq!(parse_installed_on(""), None);
+        // 2021-01-01 00:00:00 UTC の FILETIME
+        assert_eq!(parse_installed_on("01d6dfd8d6d6c000"), Some(d("2021-01-01")));
+    }
+
+    #[test]
+    fn values_from_facts() {
+        let cfg = Config::default_embedded();
+        let mut f = Facts::default();
+        f.disks = vec![
+            DiskInfo { health_status: Some(0), wear: Some(12.0), power_on_hours: Some(8000.0), read_errors_uncorrected: Some(0.0), ..Default::default() },
+            DiskInfo { health_status: Some(1), wear: Some(30.0), power_on_hours: Some(100.0), write_errors_uncorrected: Some(2.0), ..Default::default() },
+        ];
+        f.battery = BatteryInfo { present: true, design_mwh: Some(50000.0), full_charge_mwh: Some(42000.0), ..Default::default() };
+        f.system_free_gb = Some(50.0);
+        f.system_size_gb = Some(250.0);
+        f.boot_times_sec = vec![40.0, 90.0, 50.0];
+        f.last_patch_date = Some(d("2026-11-12"));
+        f.os_build = Some(26200);
+        f.events.insert("bsod".into(), Some(1));
+        f.events.insert("cpu_throttle".into(), None);
+        let v = f.to_values(&cfg.os_support, d("2026-11-27"));
+        assert_eq!(v["disk_health"], Some(1.0));
+        assert_eq!(v["disk_wear"], Some(30.0));
+        assert_eq!(v["disk_uncorrected_errors"], Some(2.0));
+        assert_eq!(v["power_on_hours"], Some(8000.0));
+        assert_eq!(v["battery_health"], Some(84.0));
+        assert_eq!(v["system_free_pct"], Some(20.0));
+        assert_eq!(v["boot_time_sec"], Some(50.0));
+        assert_eq!(v["days_since_patch"], Some(15.0));
+        assert_eq!(v["os_supported"], Some(1.0));
+        assert_eq!(v["bsod"], Some(1.0));
+        assert_eq!(v["cpu_throttle"], None);
+        assert_eq!(v["stability_index"], None);
+    }
+
+    #[test]
+    fn no_battery_is_excluded() {
+        let cfg = Config::default_embedded();
+        let f = Facts::default();
+        let v = f.to_values(&cfg.os_support, d("2026-11-27"));
+        assert_eq!(v["battery_health"], None);
+    }
+}
