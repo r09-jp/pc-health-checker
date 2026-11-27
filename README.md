@@ -109,9 +109,9 @@ Home/Pro と Enterprise/Education に分けて登録しています。新しい�
 
 ## リリース手順（開発者向け）
 
-1. `Cargo.toml` の `version` を更新してコミット
-2. 同じ番号のタグを付けて push する（例: `git tag v0.2.0 && git push origin v0.2.0`）
-3. GitHub Actions が Windows 上でテスト・ビルドし、Releases に zip を添付します
+1. `Cargo.toml` の `version` を更新して `main` に push する（例: `0.1.0` → `0.2.0`）
+2. GitHub Actions が Windows 上でテスト・ビルドし、`v0.2.0` のリリースを作成して zip を添付します
+   （同じバージョンのリリースが既にあれば何もしません。Actions 画面から手動実行も可能です）
 
 ## ソースからのビルド
 

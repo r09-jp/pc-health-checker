@@ -1,41 +1,70 @@
 name: release
 
-# v で始まるタグ（例: v0.1.0）を push すると、Windows でビルドして
-# GitHub Releases に実行用 zip を添付する
+# main の Cargo.toml の version が変わったら（またはこのワークフローを手動実行したら）、
+# Windows でテスト・ビルドし、v<version> のリリースを作って実行用 zip を添付する。
+# 同じバージョンのリリースが既にある場合は何もしない。
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+    paths:
+      - Cargo.toml
+      - .github/workflows/release.yml
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  build:
+  release:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
+      - name: Read version
+        id: ver
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          $tag = "v$v"
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          gh release view $tag 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "$tag は既にリリース済みのためスキップします"
+            "exists=true" >> $env:GITHUB_OUTPUT
+          } else {
+            "exists=false" >> $env:GITHUB_OUTPUT
+          }
+          exit 0
+
       - name: Test
+        if: steps.ver.outputs.exists == 'false'
         run: cargo test --release
 
       - name: Build
+        if: steps.ver.outputs.exists == 'false'
         run: cargo build --release
 
       - name: Package
+        if: steps.ver.outputs.exists == 'false'
         shell: pwsh
         run: |
-          $name = "pc-health-checker_${{ github.ref_name }}_win64"
+          $name = "pc-health-checker_${{ steps.ver.outputs.tag }}_win64"
           New-Item -ItemType Directory -Path $name | Out-Null
           Copy-Item target/release/pc-health.exe, config/pc_health.toml, README.md -Destination $name
           Compress-Archive -Path $name -DestinationPath "$name.zip"
           (Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower() + "  $name.zip" | Out-File -Encoding ascii "$name.zip.sha256"
 
       - name: Publish release
+        if: steps.ver.outputs.exists == 'false'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $name = "pc-health-checker_${{ github.ref_name }}_win64"
-          gh release create "${{ github.ref_name }}" "$name.zip" "$name.zip.sha256" `
-            --title "pc-health-checker ${{ github.ref_name }}" `
+          $tag = "${{ steps.ver.outputs.tag }}"
+          $name = "pc-health-checker_${tag}_win64"
+          gh release create $tag "$name.zip" "$name.zip.sha256" `
+            --target "${{ github.sha }}" `
+            --title "pc-health-checker $tag" `
             --notes "実行用 zip（pc-health.exe・設定ファイル・README）。展開して pc-health.exe を実行してください。"
