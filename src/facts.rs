@@ -102,23 +102,46 @@ pub const ENTERPRISE_SKUS: &[u32] = &[
     207, // PRODUCT_IOTENTERPRISESEVAL（IoT Enterprise LTSC 評価版）
 ];
 
+/// Home / Pro 系の SKU（Win32_OperatingSystem.OperatingSystemSKU）
+///
+/// 値は Windows SDK winnt.h の PRODUCT_* 定数。Caption に Education が含まれても Home/Pro として扱う
+#[cfg_attr(not(windows), allow(dead_code))]
+#[rustfmt::skip]
+pub const CONSUMER_SKUS: &[u32] = &[
+    48,  // PRODUCT_PROFESSIONAL
+    49,  // PRODUCT_PROFESSIONAL_N
+    98,  // PRODUCT_CORE_N
+    99,  // PRODUCT_CORE_COUNTRYSPECIFIC
+    100, // PRODUCT_CORE_SINGLELANGUAGE
+    101, // PRODUCT_CORE
+    138, // PRODUCT_PRO_SINGLE_LANGUAGE
+    139, // PRODUCT_PRO_CHINA
+    161, // PRODUCT_PRO_WORKSTATION
+    162, // PRODUCT_PRO_WORKSTATION_N
+    164, // PRODUCT_PRO_FOR_EDUCATION
+    165, // PRODUCT_PRO_FOR_EDUCATION_N
+];
+
 /// Enterprise / Education 系のエディションか判定する
 ///
-/// SKU が取れたときは SKU だけで判定し、Caption は使わない。
-/// SKU が取れない（None または 0 = 未定義）ときは Caption で判定し、
+/// SKU が既知（ENTERPRISE_SKUS / CONSUMER_SKUS に含まれる）のときは SKU だけで判定し、Caption は使わない。
+/// 未知の SKU や SKU が取れない（None または 0 = 未定義）ときは Caption で判定し、
 /// `Pro Education` は Home/Pro 扱いにする。
 #[cfg_attr(not(windows), allow(dead_code))] // 呼び出し元は Windows 専用の wmi_data.rs
 pub fn is_enterprise_edition(sku: Option<u32>, caption: &str) -> bool {
-    match sku {
-        Some(s) if s != 0 => ENTERPRISE_SKUS.contains(&s),
-        _ => {
-            let c = caption.to_ascii_lowercase();
-            if c.contains("pro education") {
-                return false;
-            }
-            c.contains("enterprise") || c.contains("education")
+    if let Some(s) = sku {
+        if ENTERPRISE_SKUS.contains(&s) {
+            return true;
+        }
+        if CONSUMER_SKUS.contains(&s) {
+            return false;
         }
     }
+    let c = caption.to_ascii_lowercase();
+    if c.contains("pro education") {
+        return false;
+    }
+    c.contains("enterprise") || c.contains("education")
 }
 
 /// OS がサポート中なら Some(true)。判定できなければ None
@@ -264,7 +287,7 @@ mod tests {
 
     #[test]
     fn edition_by_sku() {
-        // SKU が取れたときは Caption を見ない
+        // SKU が既知のときは Caption を見ない
         assert!(!is_enterprise_edition(Some(48), "Microsoft Windows 11 Pro"));
         assert!(!is_enterprise_edition(Some(48), "Microsoft Windows 11 Enterprise"));
         assert!(!is_enterprise_edition(Some(164), "Microsoft Windows 11 Pro Education"));
@@ -284,6 +307,19 @@ mod tests {
         }
         // Ultimate E（71）は対象外
         assert!(!is_enterprise_edition(Some(71), ""));
+    }
+
+    #[test]
+    fn edition_unknown_sku_uses_caption() {
+        // 未知の SKU は Caption で判定
+        assert!(is_enterprise_edition(Some(9999), "Microsoft Windows 11 Enterprise"));
+        assert!(is_enterprise_edition(Some(9999), "Microsoft Windows 11 Education"));
+        assert!(!is_enterprise_edition(Some(9999), "Microsoft Windows 11 Pro Education"));
+        assert!(!is_enterprise_edition(Some(9999), "Microsoft Windows 11 Pro"));
+        // 既知の Home/Pro 系 SKU は Caption より優先
+        assert!(!is_enterprise_edition(Some(164), "Microsoft Windows 11 Education"));
+        assert!(!is_enterprise_edition(Some(48), "Microsoft Windows 11 Enterprise"));
+        assert!(!is_enterprise_edition(Some(101), "Microsoft Windows 11 Enterprise"));
     }
 
     #[test]

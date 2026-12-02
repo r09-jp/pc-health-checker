@@ -94,7 +94,7 @@ pc-health.exe --out \\fileserver\it\pc-health\results --no-pause
 Home/Pro と Enterprise/Education に分けて登録しています。新しいバージョンが出たときや
 終了日が変わったときは、Microsoft の「Windows 11 release information」を確認して更新してください。
 一覧より新しい未登録ビルドは「サポート中」として扱います。
-エディションは `OperatingSystemSKU` を優先して判定し、取れないときだけ OS 名（Caption）で判定します。
+エディションは `OperatingSystemSKU` が既知のときは SKU で判定し、未知の SKU や取得できないときは OS 名（Caption）で判定します。
 Pro Education と Pro for Workstations は Home/Pro と同じ終了日で判定します。
 
 ## 注意事項
