@@ -71,6 +71,31 @@ pub fn median(v: &[f64]) -> Option<f64> {
     Some(if n % 2 == 1 { s[n / 2] } else { (s[n / 2 - 1] + s[n / 2]) / 2.0 })
 }
 
+/// Enterprise / Education 系の SKU（Win32_OperatingSystem.OperatingSystemSKU）
+///
+/// Pro Education (164/165) と Pro for Workstations (161/162) は Home/Pro と同じ終了日なので含めない
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const ENTERPRISE_SKUS: &[u32] = &[4, 27, 70, 72, 84, 121, 122, 125, 126, 129, 130, 175];
+
+/// Enterprise / Education 系のエディションか判定する
+///
+/// SKU が取れたときは SKU だけで判定し、Caption は使わない。
+/// SKU が取れない（None または 0 = 未定義）ときは Caption で判定し、
+/// `Pro Education` は Home/Pro 扱いにする。
+#[cfg_attr(not(windows), allow(dead_code))] // 呼び出し元は Windows 専用の wmi_data.rs
+pub fn is_enterprise_edition(sku: Option<u32>, caption: &str) -> bool {
+    match sku {
+        Some(s) if s != 0 => ENTERPRISE_SKUS.contains(&s),
+        _ => {
+            let c = caption.to_ascii_lowercase();
+            if c.contains("pro education") {
+                return false;
+            }
+            c.contains("enterprise") || c.contains("education")
+        }
+    }
+}
+
 /// OS がサポート中なら Some(true)。判定できなければ None
 pub fn os_supported(cfg: &OsSupportConfig, build: u32, enterprise: bool, today: NaiveDate) -> Option<bool> {
     if let Some(b) = cfg.builds.iter().find(|b| b.build == build) {
@@ -210,6 +235,50 @@ mod tests {
         assert_eq!(os_supported(&c, 29000, false, today), Some(true));
         // 未登録の古いビルド
         assert_eq!(os_supported(&c, 22000, true, today), Some(false));
+    }
+
+    #[test]
+    fn edition_by_sku() {
+        // SKU が取れたときは Caption を見ない
+        assert!(!is_enterprise_edition(Some(48), "Microsoft Windows 11 Pro"));
+        assert!(!is_enterprise_edition(Some(48), "Microsoft Windows 11 Enterprise"));
+        assert!(!is_enterprise_edition(Some(164), "Microsoft Windows 11 Pro Education"));
+        assert!(!is_enterprise_edition(Some(165), "Microsoft Windows 11 Pro Education N"));
+        assert!(!is_enterprise_edition(Some(161), "Microsoft Windows 11 Pro for Workstations"));
+        assert!(is_enterprise_edition(Some(121), "Microsoft Windows 11 Education"));
+        assert!(is_enterprise_edition(Some(121), ""));
+        assert!(is_enterprise_edition(Some(4), "Microsoft Windows 11 Enterprise"));
+        assert!(is_enterprise_edition(Some(4), "Microsoft Windows 11 Pro"));
+    }
+
+    #[test]
+    fn edition_by_caption() {
+        // SKU が取れないときは Caption で判定
+        assert!(!is_enterprise_edition(None, "Microsoft Windows 11 Pro"));
+        assert!(!is_enterprise_edition(None, "Microsoft Windows 11 Home"));
+        assert!(!is_enterprise_edition(None, "Microsoft Windows 11 Pro Education"));
+        assert!(!is_enterprise_edition(None, "Microsoft Windows 11 Pro for Workstations"));
+        assert!(is_enterprise_edition(None, "Microsoft Windows 11 Education"));
+        assert!(is_enterprise_edition(None, "Microsoft Windows 11 Enterprise"));
+        assert!(is_enterprise_edition(None, "Microsoft Windows 11 ENTERPRISE"));
+        // SKU 0（未定義）は取れなかった扱い
+        assert!(!is_enterprise_edition(Some(0), "Microsoft Windows 11 Pro Education"));
+        assert!(is_enterprise_edition(Some(0), "Microsoft Windows 11 Education"));
+        assert!(!is_enterprise_edition(None, ""));
+    }
+
+    #[test]
+    fn pro_education_uses_consumer_end() {
+        // Pro Education の 24H2 は Home/Pro と同じく終了扱い、Education はサポート中
+        let cfg = Config::default_embedded();
+        let today = d("2026-11-27");
+        let mut f = Facts { os_build: Some(26100), ..Default::default() };
+        f.os_is_enterprise = is_enterprise_edition(Some(164), "Microsoft Windows 11 Pro Education");
+        assert_eq!(f.to_values(&cfg.os_support, today)["os_supported"], Some(0.0));
+        f.os_is_enterprise = is_enterprise_edition(None, "Microsoft Windows 11 Pro Education");
+        assert_eq!(f.to_values(&cfg.os_support, today)["os_supported"], Some(0.0));
+        f.os_is_enterprise = is_enterprise_edition(Some(121), "Microsoft Windows 11 Education");
+        assert_eq!(f.to_values(&cfg.os_support, today)["os_supported"], Some(1.0));
     }
 
     #[test]

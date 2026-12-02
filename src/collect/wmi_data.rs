@@ -3,7 +3,7 @@
 #![allow(non_camel_case_types)]
 
 use super::flex;
-use crate::facts::{BatteryInfo, DiskInfo, Facts, parse_installed_on};
+use crate::facts::{BatteryInfo, DiskInfo, Facts, is_enterprise_edition, parse_installed_on};
 use serde::Deserialize;
 use wmi::WMIConnection;
 
@@ -76,9 +76,6 @@ struct QfeRow {
     installed_on: Option<String>,
 }
 
-/// Enterprise / Education 系の SKU
-const ENTERPRISE_SKUS: &[u32] = &[4, 27, 70, 72, 84, 121, 122, 125, 126, 129, 130, 175];
-
 pub fn collect_cimv2(f: &mut Facts) {
     let c = match conn("ROOT\\CIMV2") {
         Ok(c) => c,
@@ -122,9 +119,7 @@ pub fn collect_cimv2(f: &mut Facts) {
             if let Some(r) = rows.into_iter().next() {
                 let caption = r.caption.unwrap_or_default();
                 let sku = r.operating_system_s_k_u.map(|v| v as u32);
-                f.os_is_enterprise = sku.is_some_and(|s| ENTERPRISE_SKUS.contains(&s))
-                    || caption.contains("Enterprise")
-                    || caption.contains("Education");
+                f.os_is_enterprise = is_enterprise_edition(sku, &caption);
                 f.os_caption = Some(caption.trim().to_string());
                 f.os_build = r.build_number.and_then(|b| b.trim().parse().ok());
             }
