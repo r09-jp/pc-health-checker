@@ -340,16 +340,25 @@ mod tests {
 
     #[test]
     fn pro_education_uses_consumer_end() {
-        // Pro Education の 24H2 は Home/Pro と同じく終了扱い、Education はサポート中
-        let cfg = Config::default_embedded();
-        let today = d("2026-11-27");
+        // 設定ファイルの終了日に依存しないよう、終了日を明示した設定で確認する
+        let cfg = OsSupportConfig {
+            unknown_newer_build_is_supported: false,
+            builds: vec![crate::config::OsBuild {
+                build: 26100,
+                version: "24H2".into(),
+                consumer_end: d("2026-10-13"),
+                enterprise_end: Some(d("2027-10-12")),
+            }],
+        };
+        // 2 つの終了日の間: Home/Pro は終了、Enterprise/Education はサポート中
+        let today = d("2027-01-01");
         let mut f = Facts { os_build: Some(26100), ..Default::default() };
         f.os_is_enterprise = is_enterprise_edition(Some(164), "Microsoft Windows 11 Pro Education");
-        assert_eq!(f.to_values(&cfg.os_support, today)["os_supported"], Some(0.0));
+        assert_eq!(f.to_values(&cfg, today)["os_supported"], Some(0.0));
         f.os_is_enterprise = is_enterprise_edition(None, "Microsoft Windows 11 Pro Education");
-        assert_eq!(f.to_values(&cfg.os_support, today)["os_supported"], Some(0.0));
+        assert_eq!(f.to_values(&cfg, today)["os_supported"], Some(0.0));
         f.os_is_enterprise = is_enterprise_edition(Some(121), "Microsoft Windows 11 Education");
-        assert_eq!(f.to_values(&cfg.os_support, today)["os_supported"], Some(1.0));
+        assert_eq!(f.to_values(&cfg, today)["os_supported"], Some(1.0));
     }
 
     #[test]
