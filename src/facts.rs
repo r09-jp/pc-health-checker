@@ -73,9 +73,34 @@ pub fn median(v: &[f64]) -> Option<f64> {
 
 /// Enterprise / Education 系の SKU（Win32_OperatingSystem.OperatingSystemSKU）
 ///
-/// Pro Education (164/165) と Pro for Workstations (161/162) は Home/Pro と同じ終了日なので含めない
+/// 値は Windows SDK winnt.h の PRODUCT_* 定数。
+/// Pro Education (164/165) と Pro for Workstations (161/162) は Home/Pro と同じ終了日なので含めない。
+/// LTSC 系（125/126/129/130/191/205/207）は本来別の終了日だが、ここでは Enterprise として扱う（#7 で対応）
 #[cfg_attr(not(windows), allow(dead_code))]
-pub const ENTERPRISE_SKUS: &[u32] = &[4, 27, 70, 72, 84, 121, 122, 125, 126, 129, 130, 175];
+#[rustfmt::skip]
+pub const ENTERPRISE_SKUS: &[u32] = &[
+    4,   // PRODUCT_ENTERPRISE
+    27,  // PRODUCT_ENTERPRISE_N
+    70,  // PRODUCT_ENTERPRISE_E
+    72,  // PRODUCT_ENTERPRISE_EVALUATION
+    84,  // PRODUCT_ENTERPRISE_N_EVALUATION
+    121, // PRODUCT_EDUCATION
+    122, // PRODUCT_EDUCATION_N
+    125, // PRODUCT_ENTERPRISE_S（LTSC）
+    126, // PRODUCT_ENTERPRISE_S_N（LTSC）
+    129, // PRODUCT_ENTERPRISE_S_EVALUATION（LTSC）
+    130, // PRODUCT_ENTERPRISE_S_N_EVALUATION（LTSC）
+    140, // PRODUCT_ENTERPRISE_SUBSCRIPTION
+    141, // PRODUCT_ENTERPRISE_SUBSCRIPTION_N
+    171, // PRODUCT_ENTERPRISEG
+    172, // PRODUCT_ENTERPRISEGN
+    175, // PRODUCT_SERVERRDSH（Enterprise マルチセッション）
+    188, // PRODUCT_IOTENTERPRISE
+    191, // PRODUCT_IOTENTERPRISES（IoT Enterprise LTSC）
+    205, // PRODUCT_IOTENTERPRISESK（IoT Enterprise LTSC）
+    206, // PRODUCT_IOTENTERPRISEK
+    207, // PRODUCT_IOTENTERPRISESEVAL（IoT Enterprise LTSC 評価版）
+];
 
 /// Enterprise / Education 系のエディションか判定する
 ///
@@ -249,6 +274,16 @@ mod tests {
         assert!(is_enterprise_edition(Some(121), ""));
         assert!(is_enterprise_edition(Some(4), "Microsoft Windows 11 Enterprise"));
         assert!(is_enterprise_edition(Some(4), "Microsoft Windows 11 Pro"));
+        // Enterprise 系の追加 SKU
+        assert!(is_enterprise_edition(Some(188), "Microsoft Windows 11 IoT Enterprise"));
+        assert!(is_enterprise_edition(Some(191), "Microsoft Windows 11 IoT Enterprise LTSC"));
+        assert!(is_enterprise_edition(Some(171), "Microsoft Windows 11 Enterprise G"));
+        assert!(is_enterprise_edition(Some(140), "Microsoft Windows 11 Enterprise"));
+        for s in [141, 172, 205, 206, 207] {
+            assert!(is_enterprise_edition(Some(s), ""));
+        }
+        // Ultimate E（71）は対象外
+        assert!(!is_enterprise_edition(Some(71), ""));
     }
 
     #[test]
