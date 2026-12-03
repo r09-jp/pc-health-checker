@@ -71,6 +71,79 @@ pub fn median(v: &[f64]) -> Option<f64> {
     Some(if n % 2 == 1 { s[n / 2] } else { (s[n / 2 - 1] + s[n / 2]) / 2.0 })
 }
 
+/// Enterprise / Education 系の SKU（Win32_OperatingSystem.OperatingSystemSKU）
+///
+/// 値は Windows SDK winnt.h の PRODUCT_* 定数。
+/// Pro Education (164/165) と Pro for Workstations (161/162) は Home/Pro と同じ終了日なので含めない。
+/// LTSC 系（125/126/129/130/191/205/207）は本来別の終了日だが、ここでは Enterprise として扱う（#7 で対応）
+#[cfg_attr(not(windows), allow(dead_code))]
+#[rustfmt::skip]
+pub const ENTERPRISE_SKUS: &[u32] = &[
+    4,   // PRODUCT_ENTERPRISE
+    27,  // PRODUCT_ENTERPRISE_N
+    70,  // PRODUCT_ENTERPRISE_E
+    72,  // PRODUCT_ENTERPRISE_EVALUATION
+    84,  // PRODUCT_ENTERPRISE_N_EVALUATION
+    121, // PRODUCT_EDUCATION
+    122, // PRODUCT_EDUCATION_N
+    125, // PRODUCT_ENTERPRISE_S（LTSC）
+    126, // PRODUCT_ENTERPRISE_S_N（LTSC）
+    129, // PRODUCT_ENTERPRISE_S_EVALUATION（LTSC）
+    130, // PRODUCT_ENTERPRISE_S_N_EVALUATION（LTSC）
+    140, // PRODUCT_ENTERPRISE_SUBSCRIPTION
+    141, // PRODUCT_ENTERPRISE_SUBSCRIPTION_N
+    171, // PRODUCT_ENTERPRISEG
+    172, // PRODUCT_ENTERPRISEGN
+    175, // PRODUCT_SERVERRDSH（Enterprise マルチセッション）
+    188, // PRODUCT_IOTENTERPRISE
+    191, // PRODUCT_IOTENTERPRISES（IoT Enterprise LTSC）
+    205, // PRODUCT_IOTENTERPRISESK（IoT Enterprise LTSC）
+    206, // PRODUCT_IOTENTERPRISEK
+    207, // PRODUCT_IOTENTERPRISESEVAL（IoT Enterprise LTSC 評価版）
+];
+
+/// Home / Pro 系の SKU（Win32_OperatingSystem.OperatingSystemSKU）
+///
+/// 値は Windows SDK winnt.h の PRODUCT_* 定数。Caption に Education が含まれても Home/Pro として扱う
+#[cfg_attr(not(windows), allow(dead_code))]
+#[rustfmt::skip]
+pub const CONSUMER_SKUS: &[u32] = &[
+    48,  // PRODUCT_PROFESSIONAL
+    49,  // PRODUCT_PROFESSIONAL_N
+    98,  // PRODUCT_CORE_N
+    99,  // PRODUCT_CORE_COUNTRYSPECIFIC
+    100, // PRODUCT_CORE_SINGLELANGUAGE
+    101, // PRODUCT_CORE
+    138, // PRODUCT_PRO_SINGLE_LANGUAGE
+    139, // PRODUCT_PRO_CHINA
+    161, // PRODUCT_PRO_WORKSTATION
+    162, // PRODUCT_PRO_WORKSTATION_N
+    164, // PRODUCT_PRO_FOR_EDUCATION
+    165, // PRODUCT_PRO_FOR_EDUCATION_N
+];
+
+/// Enterprise / Education 系のエディションか判定する
+///
+/// SKU が既知（ENTERPRISE_SKUS / CONSUMER_SKUS に含まれる）のときは SKU だけで判定し、Caption は使わない。
+/// 未知の SKU や SKU が取れない（None または 0 = 未定義）ときは Caption で判定し、
+/// `Pro Education` は Home/Pro 扱いにする。
+#[cfg_attr(not(windows), allow(dead_code))] // 呼び出し元は Windows 専用の wmi_data.rs
+pub fn is_enterprise_edition(sku: Option<u32>, caption: &str) -> bool {
+    if let Some(s) = sku {
+        if ENTERPRISE_SKUS.contains(&s) {
+            return true;
+        }
+        if CONSUMER_SKUS.contains(&s) {
+            return false;
+        }
+    }
+    let c = caption.to_ascii_lowercase();
+    if c.contains("pro education") {
+        return false;
+    }
+    c.contains("enterprise") || c.contains("education")
+}
+
 /// OS がサポート中なら Some(true)。判定できなければ None
 pub fn os_supported(cfg: &OsSupportConfig, build: u32, enterprise: bool, today: NaiveDate) -> Option<bool> {
     if let Some(b) = cfg.builds.iter().find(|b| b.build == build) {
@@ -210,6 +283,82 @@ mod tests {
         assert_eq!(os_supported(&c, 29000, false, today), Some(true));
         // 未登録の古いビルド
         assert_eq!(os_supported(&c, 22000, true, today), Some(false));
+    }
+
+    #[test]
+    fn edition_by_sku() {
+        // SKU が既知のときは Caption を見ない
+        assert!(!is_enterprise_edition(Some(48), "Microsoft Windows 11 Pro"));
+        assert!(!is_enterprise_edition(Some(48), "Microsoft Windows 11 Enterprise"));
+        assert!(!is_enterprise_edition(Some(164), "Microsoft Windows 11 Pro Education"));
+        assert!(!is_enterprise_edition(Some(165), "Microsoft Windows 11 Pro Education N"));
+        assert!(!is_enterprise_edition(Some(161), "Microsoft Windows 11 Pro for Workstations"));
+        assert!(is_enterprise_edition(Some(121), "Microsoft Windows 11 Education"));
+        assert!(is_enterprise_edition(Some(121), ""));
+        assert!(is_enterprise_edition(Some(4), "Microsoft Windows 11 Enterprise"));
+        assert!(is_enterprise_edition(Some(4), "Microsoft Windows 11 Pro"));
+        // Enterprise 系の追加 SKU
+        assert!(is_enterprise_edition(Some(188), "Microsoft Windows 11 IoT Enterprise"));
+        assert!(is_enterprise_edition(Some(191), "Microsoft Windows 11 IoT Enterprise LTSC"));
+        assert!(is_enterprise_edition(Some(171), "Microsoft Windows 11 Enterprise G"));
+        assert!(is_enterprise_edition(Some(140), "Microsoft Windows 11 Enterprise"));
+        for s in [141, 172, 205, 206, 207] {
+            assert!(is_enterprise_edition(Some(s), ""));
+        }
+        // Ultimate E（71）は対象外
+        assert!(!is_enterprise_edition(Some(71), ""));
+    }
+
+    #[test]
+    fn edition_unknown_sku_uses_caption() {
+        // 未知の SKU は Caption で判定
+        assert!(is_enterprise_edition(Some(9999), "Microsoft Windows 11 Enterprise"));
+        assert!(is_enterprise_edition(Some(9999), "Microsoft Windows 11 Education"));
+        assert!(!is_enterprise_edition(Some(9999), "Microsoft Windows 11 Pro Education"));
+        assert!(!is_enterprise_edition(Some(9999), "Microsoft Windows 11 Pro"));
+        // 既知の Home/Pro 系 SKU は Caption より優先
+        assert!(!is_enterprise_edition(Some(164), "Microsoft Windows 11 Education"));
+        assert!(!is_enterprise_edition(Some(48), "Microsoft Windows 11 Enterprise"));
+        assert!(!is_enterprise_edition(Some(101), "Microsoft Windows 11 Enterprise"));
+    }
+
+    #[test]
+    fn edition_by_caption() {
+        // SKU が取れないときは Caption で判定
+        assert!(!is_enterprise_edition(None, "Microsoft Windows 11 Pro"));
+        assert!(!is_enterprise_edition(None, "Microsoft Windows 11 Home"));
+        assert!(!is_enterprise_edition(None, "Microsoft Windows 11 Pro Education"));
+        assert!(!is_enterprise_edition(None, "Microsoft Windows 11 Pro for Workstations"));
+        assert!(is_enterprise_edition(None, "Microsoft Windows 11 Education"));
+        assert!(is_enterprise_edition(None, "Microsoft Windows 11 Enterprise"));
+        assert!(is_enterprise_edition(None, "Microsoft Windows 11 ENTERPRISE"));
+        // SKU 0（未定義）は取れなかった扱い
+        assert!(!is_enterprise_edition(Some(0), "Microsoft Windows 11 Pro Education"));
+        assert!(is_enterprise_edition(Some(0), "Microsoft Windows 11 Education"));
+        assert!(!is_enterprise_edition(None, ""));
+    }
+
+    #[test]
+    fn pro_education_uses_consumer_end() {
+        // 設定ファイルの終了日に依存しないよう、終了日を明示した設定で確認する
+        let cfg = OsSupportConfig {
+            unknown_newer_build_is_supported: false,
+            builds: vec![crate::config::OsBuild {
+                build: 26100,
+                version: "24H2".into(),
+                consumer_end: d("2026-10-13"),
+                enterprise_end: Some(d("2027-10-12")),
+            }],
+        };
+        // 2 つの終了日の間: Home/Pro は終了、Enterprise/Education はサポート中
+        let today = d("2027-01-01");
+        let mut f = Facts { os_build: Some(26100), ..Default::default() };
+        f.os_is_enterprise = is_enterprise_edition(Some(164), "Microsoft Windows 11 Pro Education");
+        assert_eq!(f.to_values(&cfg, today)["os_supported"], Some(0.0));
+        f.os_is_enterprise = is_enterprise_edition(None, "Microsoft Windows 11 Pro Education");
+        assert_eq!(f.to_values(&cfg, today)["os_supported"], Some(0.0));
+        f.os_is_enterprise = is_enterprise_edition(Some(121), "Microsoft Windows 11 Education");
+        assert_eq!(f.to_values(&cfg, today)["os_supported"], Some(1.0));
     }
 
     #[test]
