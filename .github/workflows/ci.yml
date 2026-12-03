@@ -14,6 +14,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # 整形チェックは OS に依存しないので、起動の速い Linux で動かす
+  fmt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
   test:
     runs-on: windows-latest
     steps:
