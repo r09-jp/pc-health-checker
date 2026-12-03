@@ -75,6 +75,34 @@ pub fn median(v: &[f64]) -> Option<f64> {
     })
 }
 
+/// BIOS が返す「シリアル番号の代わりの定型文」。小文字化して比較する
+const PLACEHOLDER_SERIALS: &[&str] = &[
+    "",
+    "to be filled by o.e.m.",
+    "default string",
+    "system serial number",
+    "chassis serial number",
+    "not specified",
+    "not applicable",
+    "n/a",
+    "none",
+    "oem",
+    "invalid",
+    "0123456789",
+    "123456789",
+];
+
+/// 使えるシリアル番号だけを返す。空・定型文・すべて 0 は None
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn real_serial(raw: &str) -> Option<String> {
+    let s = raw.trim();
+    let lower = s.to_lowercase();
+    if PLACEHOLDER_SERIALS.contains(&lower.as_str()) || s.chars().all(|c| c == '0') {
+        return None;
+    }
+    Some(s.to_string())
+}
+
 /// Enterprise / Education 系の SKU（Win32_OperatingSystem.OperatingSystemSKU）
 ///
 /// 値は Windows SDK winnt.h の PRODUCT_* 定数。
@@ -297,6 +325,44 @@ pub fn parse_installed_on(s: &str) -> Option<NaiveDate> {
 mod tests {
     use super::*;
     use crate::config::Config;
+
+    #[test]
+    fn real_serial_keeps_valid_and_trims() {
+        assert_eq!(real_serial("PF3ABCDE"), Some("PF3ABCDE".into()));
+        assert_eq!(real_serial("  PF3ABCDE \r\n"), Some("PF3ABCDE".into()));
+    }
+
+    #[test]
+    fn real_serial_rejects_placeholders() {
+        for raw in [
+            "",
+            "   ",
+            "To be filled by O.E.M.",
+            "Default string",
+            "System Serial Number",
+            "Chassis Serial Number",
+            "Not Specified",
+            "Not Applicable",
+            "N/A",
+            "None",
+            "OEM",
+            "Invalid",
+            "0123456789",
+            "123456789",
+            "0",
+            "0000",
+            "00000000",
+        ] {
+            assert_eq!(real_serial(raw), None, "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn real_serial_is_case_insensitive() {
+        assert_eq!(real_serial("TO BE FILLED BY O.E.M."), None);
+        assert_eq!(real_serial("default STRING"), None);
+        assert_eq!(real_serial("n/a"), None);
+    }
 
     fn d(s: &str) -> NaiveDate {
         NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()

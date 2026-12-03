@@ -285,20 +285,24 @@ pub fn write_files(
     config_source: &str,
     f: &Facts,
     e: &Evaluation,
+    today: chrono::NaiveDate,
 ) -> Result<Written, String> {
     std::fs::create_dir_all(dir)
         .map_err(|err| format!("出力フォルダ {} を作成できません: {err}", dir.display()))?;
 
-    let stamp = chrono::Local::now().format("%Y%m%d_%H%M%S");
-    let json_path = dir.join(format!("{}_{stamp}.json", sanitize(&f.hostname)));
     let json = serde_json::to_string_pretty(&JsonReport {
         config_source,
         facts: f,
         evaluation: e,
     })
     .map_err(|err| err.to_string())?;
-    std::fs::write(&json_path, json)
-        .map_err(|err| format!("{} に書き込めません: {err}", json_path.display()))?;
+    // シリアル番号が使えない場合は端末名で代用する
+    let base = format!(
+        "{}_{}",
+        sanitize(f.serial.as_deref().unwrap_or(&f.hostname)),
+        today.format("%Y%m%d")
+    );
+    let json_path = write_new_json(dir, &base, json.as_bytes())?;
 
     let header = csv_header(cfg)
         .iter()
@@ -357,6 +361,32 @@ pub fn write_files(
     })
 }
 
+/// `<base>.json` を新規作成して書き込む。既にあれば `<base>_2.json`、`_3`… と進める（上書きしない）
+fn write_new_json(dir: &Path, base: &str, data: &[u8]) -> Result<PathBuf, String> {
+    let mut n = 1;
+    loop {
+        let name = if n == 1 {
+            format!("{base}.json")
+        } else {
+            format!("{base}_{n}.json")
+        };
+        let path = dir.join(name);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut file) => {
+                file.write_all(data)
+                    .map_err(|err| format!("{} に書き込めません: {err}", path.display()))?;
+                return Ok(path);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+            Err(err) => return Err(format!("{} を開けません: {err}", path.display())),
+        }
+    }
+}
+
 fn sanitize(s: &str) -> String {
     s.chars()
         .map(|c| {
@@ -399,6 +429,79 @@ mod tests {
         assert!(text.contains("総合評価"));
     }
 
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("pc_health_{name}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    fn json_name(w: &Written) -> String {
+        w.json.file_name().unwrap().to_string_lossy().into_owned()
+    }
+
+    fn write_with(dir: &Path, f: &Facts, today: chrono::NaiveDate) -> Written {
+        let cfg = Config::default_embedded();
+        let e = evaluate(&cfg, &f.to_values(&cfg.os_support, today));
+        write_files(dir, &cfg, "embedded", f, &e, today).unwrap()
+    }
+
+    #[test]
+    fn json_name_uses_serial_and_date_with_same_day_suffix() {
+        let dir = temp_dir("serial_name");
+        let mut f = Facts {
+            hostname: "TEST-PC".into(),
+            serial: Some("PF3ABCDE".into()),
+            ..Default::default()
+        };
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let w1 = write_with(&dir, &f, day);
+        assert_eq!(json_name(&w1), "PF3ABCDE_20261203.json");
+        let first = std::fs::read(&w1.json).unwrap();
+        f.hostname = "RENAMED".into();
+        let w2 = write_with(&dir, &f, day);
+        let w3 = write_with(&dir, &f, day);
+        assert_eq!(json_name(&w2), "PF3ABCDE_20261203_2.json");
+        assert_eq!(json_name(&w3), "PF3ABCDE_20261203_3.json");
+        assert_eq!(std::fs::read(&w1.json).unwrap(), first);
+        let next_day = chrono::NaiveDate::from_ymd_opt(2026, 12, 4).unwrap();
+        assert_eq!(
+            json_name(&write_with(&dir, &f, next_day)),
+            "PF3ABCDE_20261204.json"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn json_name_falls_back_to_hostname() {
+        let dir = temp_dir("hostname_name");
+        let f = Facts {
+            hostname: "TEST-PC".into(),
+            ..Default::default()
+        };
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        assert_eq!(
+            json_name(&write_with(&dir, &f, day)),
+            "TEST-PC_20261203.json"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn json_name_sanitizes_serial() {
+        let dir = temp_dir("sanitize_name");
+        let f = Facts {
+            hostname: "TEST-PC".into(),
+            serial: Some("AB/12 34".into()),
+            ..Default::default()
+        };
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        assert_eq!(
+            json_name(&write_with(&dir, &f, day)),
+            "AB_12_34_20261203.json"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn writes_files_and_appends() {
         let cfg = Config::default_embedded();
@@ -406,10 +509,9 @@ mod tests {
         f.hostname = "TEST-PC".into();
         let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 27).unwrap();
         let e = evaluate(&cfg, &f.to_values(&cfg.os_support, today));
-        let dir = std::env::temp_dir().join(format!("pc_health_test_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let w1 = write_files(&dir, &cfg, "embedded", &f, &e).unwrap();
-        let w2 = write_files(&dir, &cfg, "embedded", &f, &e).unwrap();
+        let dir = temp_dir("writes_files_and_appends");
+        let w1 = write_files(&dir, &cfg, "embedded", &f, &e, today).unwrap();
+        let w2 = write_files(&dir, &cfg, "embedded", &f, &e, today).unwrap();
         assert_eq!(w1.csv, w2.csv);
         let text = std::fs::read_to_string(&w1.csv).unwrap();
         assert_eq!(text.lines().count(), 3);

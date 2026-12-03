@@ -151,7 +151,7 @@ fn run(args: &Args) -> i32 {
             .out
             .clone()
             .unwrap_or_else(|| exe_dir().join("results"));
-        match report::write_files(&dir, &cfg, &source, &facts, &eval) {
+        match report::write_files(&dir, &cfg, &source, &facts, &eval, today) {
             Ok(w) => {
                 println!(" 結果を保存しました:");
                 println!("   {}", w.json.display());

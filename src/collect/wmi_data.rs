@@ -3,7 +3,9 @@
 #![allow(non_camel_case_types)]
 
 use super::flex;
-use crate::facts::{BatteryInfo, DiskInfo, Facts, is_enterprise_edition, parse_installed_on};
+use crate::facts::{
+    BatteryInfo, DiskInfo, Facts, is_enterprise_edition, parse_installed_on, real_serial,
+};
 use serde::Deserialize;
 use wmi::WMIConnection;
 
@@ -117,12 +119,21 @@ pub fn collect_cimv2(f: &mut Facts) {
             .push(format!("メモリ情報を取得できませんでした: {e}")),
     }
 
-    if let Ok(rows) = c.raw_query::<BiosRow>("SELECT SerialNumber FROM Win32_BIOS") {
-        f.serial = rows
-            .into_iter()
-            .next()
-            .and_then(|r| r.serial_number)
-            .map(|s| s.trim().to_string());
+    let raw_serial = c
+        .raw_query::<BiosRow>("SELECT SerialNumber FROM Win32_BIOS")
+        .ok()
+        .and_then(|rows| rows.into_iter().next())
+        .and_then(|r| r.serial_number);
+    f.serial = raw_serial.as_deref().and_then(real_serial);
+    if f.serial.is_none() {
+        let got = raw_serial
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map_or(String::new(), |s| format!("（取得値: \"{s}\"）"));
+        f.warnings.push(format!(
+            "シリアル番号を取得できませんでした{got}。ファイル名には端末名を使います"
+        ));
     }
 
     match c.raw_query::<OsRow>(
