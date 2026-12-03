@@ -54,9 +54,16 @@ consumer_end = "2027-10-12"
 enterprise_end = "2028-10-10"
 
 [[os_support.builds]]
+build = 26300
+version = "26H2"
+consumer_end = "2028-10-10"
+enterprise_end = "2029-10-09"
+
+[[os_support.builds]]
 build = 28000
 version = "26H1"
 consumer_end = "2028-03-14"
+enterprise_end = "2029-03-13"
 
 # =====================================================================
 #  評価指標

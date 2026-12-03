@@ -362,6 +362,33 @@ mod tests {
     }
 
     #[test]
+    fn os_support_26h1_enterprise_end() {
+        let c = Config::default_embedded().os_support;
+        // 26H1 Enterprise/Education は 2029-03-13 までサポート
+        assert_eq!(os_supported(&c, 28000, true, d("2028-03-15")), Some(true));
+        assert_eq!(os_supported(&c, 28000, true, d("2029-03-13")), Some(true));
+        assert_eq!(os_supported(&c, 28000, true, d("2029-03-14")), Some(false));
+        // 26H1 Home/Pro は 2028-03-14 まで
+        assert_eq!(os_supported(&c, 28000, false, d("2028-03-14")), Some(true));
+        assert_eq!(os_supported(&c, 28000, false, d("2028-03-15")), Some(false));
+    }
+
+    #[test]
+    fn os_support_26h2() {
+        // 内蔵設定に 26H2（ビルド 26300）が登録されていること
+        let c = Config::default_embedded().os_support;
+        // 一般提供直後はサポート中
+        assert_eq!(os_supported(&c, 26300, false, d("2026-12-02")), Some(true));
+        assert_eq!(os_supported(&c, 26300, true, d("2026-12-02")), Some(true));
+        // Home/Pro: 2028-10-10 まで
+        assert_eq!(os_supported(&c, 26300, false, d("2028-10-10")), Some(true));
+        assert_eq!(os_supported(&c, 26300, false, d("2028-10-11")), Some(false));
+        // Enterprise/Education: 2029-10-09 まで
+        assert_eq!(os_supported(&c, 26300, true, d("2029-10-09")), Some(true));
+        assert_eq!(os_supported(&c, 26300, true, d("2029-10-10")), Some(false));
+    }
+
+    #[test]
     fn installed_on_formats() {
         assert_eq!(parse_installed_on("11/12/2026"), Some(d("2026-11-12")));
         assert_eq!(parse_installed_on("2026/11/12"), Some(d("2026-11-12")));
