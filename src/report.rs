@@ -31,7 +31,11 @@ pub fn display_width(s: &str) -> usize {
 
 fn pad(s: &str, width: usize) -> String {
     let w = display_width(s);
-    if w >= width { s.to_string() } else { format!("{s}{}", " ".repeat(width - w)) }
+    if w >= width {
+        s.to_string()
+    } else {
+        format!("{s}{}", " ".repeat(width - w))
+    }
 }
 
 fn fmt_score(s: Option<f64>) -> String {
@@ -63,10 +67,23 @@ pub fn render_console(cfg: &Config, f: &Facts, e: &Evaluation) -> String {
         " OS       : {} (ビルド {}{ver}){}",
         f.os_caption.as_deref().unwrap_or("-"),
         f.os_build.map_or("-".to_string(), |b| b.to_string()),
-        if f.os_is_enterprise { " [Enterprise/Education]" } else { "" }
+        if f.os_is_enterprise {
+            " [Enterprise/Education]"
+        } else {
+            ""
+        }
     );
-    let when: String = f.collected_at.replacen('T', " ", 1).chars().take(16).collect();
-    let _ = writeln!(o, " 実行日時 : {when}   集計期間: 直近 {} 日", f.period_days);
+    let when: String = f
+        .collected_at
+        .replacen('T', " ", 1)
+        .chars()
+        .take(16)
+        .collect();
+    let _ = writeln!(
+        o,
+        " 実行日時 : {when}   集計期間: 直近 {} 日",
+        f.period_days
+    );
     let _ = writeln!(o, "{thin}");
     let _ = writeln!(o, " 総合評価 : {}  ({} 点)", e.rank, fmt_score(e.total));
     for c in &e.categories {
@@ -131,16 +148,31 @@ pub fn render_console(cfg: &Config, f: &Facts, e: &Evaluation) -> String {
         let _ = writeln!(
             o,
             "   バッテリー: 設計 {} mWh / 満充電 {} mWh / サイクル {} （取得元: {}）",
-            f.battery.design_mwh.map_or("-".into(), |v| format!("{v:.0}")),
-            f.battery.full_charge_mwh.map_or("-".into(), |v| format!("{v:.0}")),
-            f.battery.cycle_count.map_or("-".into(), |v| format!("{v:.0}")),
-            if f.battery.source.is_empty() { "-" } else { &f.battery.source }
+            f.battery
+                .design_mwh
+                .map_or("-".into(), |v| format!("{v:.0}")),
+            f.battery
+                .full_charge_mwh
+                .map_or("-".into(), |v| format!("{v:.0}")),
+            f.battery
+                .cycle_count
+                .map_or("-".into(), |v| format!("{v:.0}")),
+            if f.battery.source.is_empty() {
+                "-"
+            } else {
+                &f.battery.source
+            }
         );
     } else {
         let _ = writeln!(o, "   バッテリー: なし（評価から除外）");
     }
     if let Some(d) = f.last_patch_date {
-        let _ = writeln!(o, "   最終パッチ: {} ({})", d, f.last_patch_kb.as_deref().unwrap_or("-"));
+        let _ = writeln!(
+            o,
+            "   最終パッチ: {} ({})",
+            d,
+            f.last_patch_kb.as_deref().unwrap_or("-")
+        );
     }
     if let Some(n) = f.events.get("unexpected_stop_6008").copied().flatten() {
         let _ = writeln!(o, "   予期しない停止(6008): {n} 件（参考値・採点対象外）");
@@ -158,7 +190,10 @@ pub fn render_console(cfg: &Config, f: &Facts, e: &Evaluation) -> String {
         }
     }
     let _ = writeln!(o, "{line}");
-    let _ = writeln!(o, " 記号: *=減点あり  !=40点以下  X=KO  （各指標は 100 点満点）");
+    let _ = writeln!(
+        o,
+        " 記号: *=減点あり  !=40点以下  X=KO  （各指標は 100 点満点）"
+    );
     o
 }
 
@@ -170,12 +205,25 @@ struct JsonReport<'a> {
 }
 
 pub fn csv_escape(s: &str) -> String {
-    if s.contains([',', '"', '\n', '\r']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s.to_string() }
+    if s.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", s.replace('"', "\"\""))
+    } else {
+        s.to_string()
+    }
 }
 
 fn csv_header(cfg: &Config) -> Vec<String> {
     let mut h: Vec<String> = [
-        "実行日時", "端末名", "メーカー", "機種", "シリアル", "OS", "ビルド", "総合ランク", "総合スコア", "KO理由",
+        "実行日時",
+        "端末名",
+        "メーカー",
+        "機種",
+        "シリアル",
+        "OS",
+        "ビルド",
+        "総合ランク",
+        "総合スコア",
+        "KO理由",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -185,7 +233,11 @@ fn csv_header(cfg: &Config) -> Vec<String> {
             h.push(Config::category_label(cat).to_string());
         }
     }
-    for cat in cfg.weights.keys().filter(|k| !["health", "comfort", "maintenance"].contains(&k.as_str())) {
+    for cat in cfg
+        .weights
+        .keys()
+        .filter(|k| !["health", "comfort", "maintenance"].contains(&k.as_str()))
+    {
         h.push(cat.clone());
     }
     for m in &cfg.metrics {
@@ -197,7 +249,8 @@ fn csv_header(cfg: &Config) -> Vec<String> {
 }
 
 fn csv_row(f: &Facts, e: &Evaluation) -> Vec<String> {
-    let num = |v: Option<f64>| v.map_or(String::new(), |x| format!("{}", (x * 10.0).round() / 10.0));
+    let num =
+        |v: Option<f64>| v.map_or(String::new(), |x| format!("{}", (x * 10.0).round() / 10.0));
     let mut r = vec![
         f.collected_at.clone(),
         f.hostname.clone(),
@@ -226,26 +279,53 @@ pub struct Written {
     pub csv: PathBuf,
 }
 
-pub fn write_files(dir: &Path, cfg: &Config, config_source: &str, f: &Facts, e: &Evaluation) -> Result<Written, String> {
-    std::fs::create_dir_all(dir).map_err(|err| format!("出力フォルダ {} を作成できません: {err}", dir.display()))?;
+pub fn write_files(
+    dir: &Path,
+    cfg: &Config,
+    config_source: &str,
+    f: &Facts,
+    e: &Evaluation,
+) -> Result<Written, String> {
+    std::fs::create_dir_all(dir)
+        .map_err(|err| format!("出力フォルダ {} を作成できません: {err}", dir.display()))?;
 
     let stamp = chrono::Local::now().format("%Y%m%d_%H%M%S");
     let json_path = dir.join(format!("{}_{stamp}.json", sanitize(&f.hostname)));
-    let json = serde_json::to_string_pretty(&JsonReport { config_source, facts: f, evaluation: e })
-        .map_err(|err| err.to_string())?;
-    std::fs::write(&json_path, json).map_err(|err| format!("{} に書き込めません: {err}", json_path.display()))?;
+    let json = serde_json::to_string_pretty(&JsonReport {
+        config_source,
+        facts: f,
+        evaluation: e,
+    })
+    .map_err(|err| err.to_string())?;
+    std::fs::write(&json_path, json)
+        .map_err(|err| format!("{} に書き込めません: {err}", json_path.display()))?;
 
-    let header = csv_header(cfg).iter().map(|s| csv_escape(s)).collect::<Vec<_>>().join(",");
-    let row = csv_row(f, e).iter().map(|s| csv_escape(s)).collect::<Vec<_>>().join(",");
+    let header = csv_header(cfg)
+        .iter()
+        .map(|s| csv_escape(s))
+        .collect::<Vec<_>>()
+        .join(",");
+    let row = csv_row(f, e)
+        .iter()
+        .map(|s| csv_escape(s))
+        .collect::<Vec<_>>()
+        .join(",");
 
     // 既存ファイルと列構成が違う（設定を変えた）場合は別ファイルにする
     let mut n = 0;
     let csv_path = loop {
-        let p = if n == 0 { dir.join("summary.csv") } else { dir.join(format!("summary_{n}.csv")) };
+        let p = if n == 0 {
+            dir.join("summary.csv")
+        } else {
+            dir.join(format!("summary_{n}.csv"))
+        };
         match std::fs::read(&p) {
             Err(_) => break p,
             Ok(bytes) => {
-                let text = String::from_utf8_lossy(bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes)).into_owned();
+                let text = String::from_utf8_lossy(
+                    bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes),
+                )
+                .into_owned();
                 if text.lines().next() == Some(header.as_str()) {
                     break p;
                 }
@@ -268,13 +348,25 @@ pub fn write_files(dir: &Path, cfg: &Config, config_source: &str, f: &Facts, e: 
         .append(true)
         .open(&csv_path)
         .map_err(|err| format!("{} を開けません: {err}", csv_path.display()))?;
-    file.write_all(&buf).map_err(|err| format!("{} に書き込めません: {err}", csv_path.display()))?;
+    file.write_all(&buf)
+        .map_err(|err| format!("{} に書き込めません: {err}", csv_path.display()))?;
 
-    Ok(Written { json: json_path, csv: csv_path })
+    Ok(Written {
+        json: json_path,
+        csv: csv_path,
+    })
 }
 
 fn sanitize(s: &str) -> String {
-    s.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect()
+    s.chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -357,13 +449,39 @@ mod sample {
             ..Default::default()
         };
         f.disks.push(DiskInfo {
-            name: "SAMSUNG MZVL2256HCHQ".into(), media_type: "SSD".into(), bus_type: "NVMe".into(),
-            size_gb: Some(238.0), health_status: Some(0), wear: Some(23.0), temperature: Some(38.0),
-            temperature_max: Some(71.0), read_errors_uncorrected: Some(0.0), write_errors_uncorrected: Some(0.0),
-            power_on_hours: Some(12650.0), ..Default::default()
+            name: "SAMSUNG MZVL2256HCHQ".into(),
+            media_type: "SSD".into(),
+            bus_type: "NVMe".into(),
+            size_gb: Some(238.0),
+            health_status: Some(0),
+            wear: Some(23.0),
+            temperature: Some(38.0),
+            temperature_max: Some(71.0),
+            read_errors_uncorrected: Some(0.0),
+            write_errors_uncorrected: Some(0.0),
+            power_on_hours: Some(12650.0),
+            ..Default::default()
         });
-        f.battery = BatteryInfo { present: true, design_mwh: Some(57000.0), full_charge_mwh: Some(41500.0), cycle_count: Some(412.0), source: "WMI".into() };
-        for (k, n) in [("disk_events",0),("bsod",0),("unexpected_shutdown",2),("unexpected_stop_6008",2),("whea_corrected",0),("whea_fatal",0),("ntfs_corruption",0),("gpu_recovery",1),("cpu_throttle",14),("memory_exhaustion",0),("wu_failures",0)] {
+        f.battery = BatteryInfo {
+            present: true,
+            design_mwh: Some(57000.0),
+            full_charge_mwh: Some(41500.0),
+            cycle_count: Some(412.0),
+            source: "WMI".into(),
+        };
+        for (k, n) in [
+            ("disk_events", 0),
+            ("bsod", 0),
+            ("unexpected_shutdown", 2),
+            ("unexpected_stop_6008", 2),
+            ("whea_corrected", 0),
+            ("whea_fatal", 0),
+            ("ntfs_corruption", 0),
+            ("gpu_recovery", 1),
+            ("cpu_throttle", 14),
+            ("memory_exhaustion", 0),
+            ("wu_failures", 0),
+        ] {
             f.events.insert(k.into(), Some(n));
         }
         f.warnings.push("システムログには直近 22 日分しか残っていません（集計期間 30 日）。件数が少なめに出ている可能性があります".into());

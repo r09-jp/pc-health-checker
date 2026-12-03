@@ -8,7 +8,8 @@ use serde::Deserialize;
 use wmi::WMIConnection;
 
 fn conn(ns: &str) -> Result<WMIConnection, String> {
-    WMIConnection::with_namespace_path(ns).map_err(|e| format!("WMI 名前空間 {ns} に接続できません: {e}"))
+    WMIConnection::with_namespace_path(ns)
+        .map_err(|e| format!("WMI 名前空間 {ns} に接続できません: {e}"))
 }
 
 fn round1(v: f64) -> f64 {
@@ -85,7 +86,9 @@ pub fn collect_cimv2(f: &mut Facts) {
         }
     };
 
-    match c.raw_query::<CsRow>("SELECT Name, Manufacturer, Model, TotalPhysicalMemory FROM Win32_ComputerSystem") {
+    match c.raw_query::<CsRow>(
+        "SELECT Name, Manufacturer, Model, TotalPhysicalMemory FROM Win32_ComputerSystem",
+    ) {
         Ok(rows) => {
             if let Some(r) = rows.into_iter().next() {
                 if let Some(n) = r.name {
@@ -96,7 +99,9 @@ pub fn collect_cimv2(f: &mut Facts) {
                 f.memory_gb = r.total_physical_memory.map(|b| round1(b / GB));
             }
         }
-        Err(e) => f.warnings.push(format!("端末情報を取得できませんでした: {e}")),
+        Err(e) => f
+            .warnings
+            .push(format!("端末情報を取得できませんでした: {e}")),
     }
 
     // 搭載メモリ（物理モジュールの合計）。取れればこちらを優先
@@ -107,14 +112,22 @@ pub fn collect_cimv2(f: &mut Facts) {
                 f.memory_gb = Some(round1(sum / GB));
             }
         }
-        Err(e) => f.warnings.push(format!("メモリ情報を取得できませんでした: {e}")),
+        Err(e) => f
+            .warnings
+            .push(format!("メモリ情報を取得できませんでした: {e}")),
     }
 
     if let Ok(rows) = c.raw_query::<BiosRow>("SELECT SerialNumber FROM Win32_BIOS") {
-        f.serial = rows.into_iter().next().and_then(|r| r.serial_number).map(|s| s.trim().to_string());
+        f.serial = rows
+            .into_iter()
+            .next()
+            .and_then(|r| r.serial_number)
+            .map(|s| s.trim().to_string());
     }
 
-    match c.raw_query::<OsRow>("SELECT Caption, BuildNumber, OperatingSystemSKU FROM Win32_OperatingSystem") {
+    match c.raw_query::<OsRow>(
+        "SELECT Caption, BuildNumber, OperatingSystemSKU FROM Win32_OperatingSystem",
+    ) {
         Ok(rows) => {
             if let Some(r) = rows.into_iter().next() {
                 let caption = r.caption.unwrap_or_default();
@@ -124,11 +137,16 @@ pub fn collect_cimv2(f: &mut Facts) {
                 f.os_build = r.build_number.and_then(|b| b.trim().parse().ok());
             }
         }
-        Err(e) => f.warnings.push(format!("OS 情報を取得できませんでした: {e}")),
+        Err(e) => f
+            .warnings
+            .push(format!("OS 情報を取得できませんでした: {e}")),
     }
 
     // システムドライブの空き容量
-    let q = format!("SELECT FreeSpace, Size FROM Win32_LogicalDisk WHERE DeviceID='{}'", f.system_drive);
+    let q = format!(
+        "SELECT FreeSpace, Size FROM Win32_LogicalDisk WHERE DeviceID='{}'",
+        f.system_drive
+    );
     match c.raw_query::<LogicalDiskRow>(q) {
         Ok(rows) => {
             if let Some(r) = rows.into_iter().next() {
@@ -136,7 +154,9 @@ pub fn collect_cimv2(f: &mut Facts) {
                 f.system_size_gb = r.size.map(|b| round1(b / GB));
             }
         }
-        Err(e) => f.warnings.push(format!("ドライブ容量を取得できませんでした: {e}")),
+        Err(e) => f
+            .warnings
+            .push(format!("ドライブ容量を取得できませんでした: {e}")),
     }
 
     // システム安定性指数（最新値）
@@ -155,7 +175,9 @@ pub fn collect_cimv2(f: &mut Facts) {
                 ),
             }
         }
-        Err(e) => f.warnings.push(format!("システム安定性指数を取得できませんでした: {e}")),
+        Err(e) => f
+            .warnings
+            .push(format!("システム安定性指数を取得できませんでした: {e}")),
     }
 
     // 最終パッチ適用日
@@ -173,10 +195,14 @@ pub fn collect_cimv2(f: &mut Facts) {
                     f.last_patch_date = Some(d);
                     f.last_patch_kb = Some(kb);
                 }
-                None => f.warnings.push("更新プログラムの適用日を取得できませんでした".into()),
+                None => f
+                    .warnings
+                    .push("更新プログラムの適用日を取得できませんでした".into()),
             }
         }
-        Err(e) => f.warnings.push(format!("更新プログラム情報を取得できませんでした: {e}")),
+        Err(e) => f
+            .warnings
+            .push(format!("更新プログラム情報を取得できませんでした: {e}")),
     }
 
     // バッテリーの有無
@@ -188,7 +214,9 @@ pub fn collect_cimv2(f: &mut Facts) {
     }
     match c.raw_query::<BattRow>("SELECT Name FROM Win32_Battery") {
         Ok(rows) => f.battery.present = !rows.is_empty(),
-        Err(e) => f.warnings.push(format!("バッテリーの有無を判定できませんでした: {e}")),
+        Err(e) => f
+            .warnings
+            .push(format!("バッテリーの有無を判定できませんでした: {e}")),
     }
 }
 
@@ -225,14 +253,19 @@ pub fn collect_battery(f: &mut Facts) {
     if !f.battery.present {
         return;
     }
-    let mut b = BatteryInfo { present: true, ..Default::default() };
+    let mut b = BatteryInfo {
+        present: true,
+        ..Default::default()
+    };
     if let Ok(c) = conn("ROOT\\WMI") {
         b.design_mwh = c
             .raw_query::<BatteryStaticData>("SELECT DesignedCapacity FROM BatteryStaticData")
             .ok()
             .and_then(|r| sum_positive(r.into_iter().map(|x| x.designed_capacity)));
         b.full_charge_mwh = c
-            .raw_query::<BatteryFullChargedCapacity>("SELECT FullChargedCapacity FROM BatteryFullChargedCapacity")
+            .raw_query::<BatteryFullChargedCapacity>(
+                "SELECT FullChargedCapacity FROM BatteryFullChargedCapacity",
+            )
             .ok()
             .and_then(|r| sum_positive(r.into_iter().map(|x| x.full_charged_capacity)));
         b.cycle_count = c
@@ -249,7 +282,9 @@ pub fn collect_battery(f: &mut Facts) {
                 b.cycle_count = b.cycle_count.or(p.cycle_count);
                 b.source = "powercfg".into();
             }
-            Err(e) => f.warnings.push(format!("バッテリー容量を取得できませんでした: {e}")),
+            Err(e) => f
+                .warnings
+                .push(format!("バッテリー容量を取得できませんでした: {e}")),
         }
     }
     f.battery = b;
@@ -263,7 +298,10 @@ fn battery_from_powercfg() -> Result<BatteryInfo, String> {
         .output()
         .map_err(|e| format!("powercfg を実行できません: {e}"))?;
     if !out.status.success() {
-        return Err(format!("powercfg が失敗しました (終了コード {:?})", out.status.code()));
+        return Err(format!(
+            "powercfg が失敗しました (終了コード {:?})",
+            out.status.code()
+        ));
     }
     let bytes = std::fs::read(&path).map_err(|e| format!("レポートを読めません: {e}"))?;
     let _ = std::fs::remove_file(&path);
@@ -274,7 +312,10 @@ fn battery_from_powercfg() -> Result<BatteryInfo, String> {
 /// UTF-16 / UTF-8（BOM 付き含む）を文字列にする
 fn decode_text(b: &[u8]) -> String {
     if b.starts_with(&[0xFF, 0xFE]) {
-        let u: Vec<u16> = b[2..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        let u: Vec<u16> = b[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
         return String::from_utf16_lossy(&u);
     }
     String::from_utf8_lossy(b.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(b)).into_owned()
@@ -290,7 +331,11 @@ pub fn parse_battery_xml(text: &str) -> Result<BatteryInfo, String> {
     };
     let batteries: Vec<_> = doc
         .descendants()
-        .filter(|n| n.tag_name().name() == "Battery" && n.parent().is_some_and(|p| p.tag_name().name() == "Batteries"))
+        .filter(|n| {
+            n.tag_name().name() == "Battery"
+                && n.parent()
+                    .is_some_and(|p| p.tag_name().name() == "Batteries")
+        })
         .collect();
     if batteries.is_empty() {
         return Err("レポートにバッテリー情報がありません".into());
@@ -299,7 +344,10 @@ pub fn parse_battery_xml(text: &str) -> Result<BatteryInfo, String> {
         present: true,
         design_mwh: sum_positive(batteries.iter().map(|b| num(*b, "DesignCapacity"))),
         full_charge_mwh: sum_positive(batteries.iter().map(|b| num(*b, "FullChargeCapacity"))),
-        cycle_count: batteries.iter().filter_map(|b| num(*b, "CycleCount")).reduce(f64::max),
+        cycle_count: batteries
+            .iter()
+            .filter_map(|b| num(*b, "CycleCount"))
+            .reduce(f64::max),
         source: "powercfg".into(),
     })
 }
@@ -402,7 +450,8 @@ pub fn collect_disks(f: &mut Facts) {
     let pds = match c.raw_query::<MSFT_PhysicalDisk>("SELECT * FROM MSFT_PhysicalDisk") {
         Ok(p) => p,
         Err(e) => {
-            f.warnings.push(format!("物理ディスク情報を取得できませんでした: {e}"));
+            f.warnings
+                .push(format!("物理ディスク情報を取得できませんでした: {e}"));
             return;
         }
     };
@@ -414,7 +463,10 @@ pub fn collect_disks(f: &mut Facts) {
         if EXCLUDED_BUS.contains(&bus) {
             continue;
         }
-        let name = pd.friendly_name.clone().unwrap_or_else(|| "不明なディスク".into());
+        let name = pd
+            .friendly_name
+            .clone()
+            .unwrap_or_else(|| "不明なディスク".into());
 
         let mut counter = pd.path.as_deref().and_then(|p| {
             c.associators::<MSFT_StorageReliabilityCounter, MSFT_PhysicalDiskToStorageReliabilityCounter>(p)
@@ -424,17 +476,24 @@ pub fn collect_disks(f: &mut Facts) {
         if counter.is_none() {
             if all_counters.is_none() {
                 all_counters = Some(
-                    c.raw_query::<MSFT_StorageReliabilityCounter>("SELECT * FROM MSFT_StorageReliabilityCounter")
-                        .unwrap_or_default(),
+                    c.raw_query::<MSFT_StorageReliabilityCounter>(
+                        "SELECT * FROM MSFT_StorageReliabilityCounter",
+                    )
+                    .unwrap_or_default(),
                 );
             }
             let list = all_counters.as_mut().unwrap();
-            if let Some(i) = list.iter().position(|x| x.device_id.is_some() && x.device_id == pd.device_id) {
+            if let Some(i) = list
+                .iter()
+                .position(|x| x.device_id.is_some() && x.device_id == pd.device_id)
+            {
                 counter = Some(list.remove(i));
             }
         }
         if counter.is_none() {
-            f.warnings.push(format!("{name}: 信頼性カウンター（摩耗度・エラー数）を取得できませんでした"));
+            f.warnings.push(format!(
+                "{name}: 信頼性カウンター（摩耗度・エラー数）を取得できませんでした"
+            ));
         }
         let rc = counter.unwrap_or_default();
 
@@ -445,7 +504,10 @@ pub fn collect_disks(f: &mut Facts) {
             health = Some(health.map_or(1, |h| if h == 5 { 1 } else { h.max(1) }));
             f.warnings.push(format!(
                 "{name}: 動作状態に異常があります（{}）",
-                op.iter().map(|s| op_status_name(*s)).collect::<Vec<_>>().join(", ")
+                op.iter()
+                    .map(|s| op_status_name(*s))
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ));
         }
 
@@ -465,6 +527,7 @@ pub fn collect_disks(f: &mut Facts) {
         });
     }
     if f.disks.is_empty() {
-        f.warnings.push("評価対象の内蔵ディスクが見つかりませんでした".into());
+        f.warnings
+            .push("評価対象の内蔵ディスクが見つかりませんでした".into());
     }
 }

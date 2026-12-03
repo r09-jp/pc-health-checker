@@ -19,18 +19,84 @@ pub struct EventDef {
 }
 
 pub const EVENT_DEFS: &[EventDef] = &[
-    EventDef { key: "disk_events", channel: "System", providers: &["disk"], ids: &[7, 51, 153], max_level: None },
-    EventDef { key: "bsod", channel: "System", providers: &["Microsoft-Windows-WER-SystemErrorReporting"], ids: &[1001], max_level: None },
-    EventDef { key: "unexpected_shutdown", channel: "System", providers: &["Microsoft-Windows-Kernel-Power"], ids: &[41], max_level: None },
-    EventDef { key: "unexpected_stop_6008", channel: "System", providers: &["EventLog"], ids: &[6008], max_level: None },
-    EventDef { key: "whea_corrected", channel: "System", providers: &["Microsoft-Windows-WHEA-Logger"], ids: &[17, 19, 47], max_level: None },
-    EventDef { key: "whea_fatal", channel: "System", providers: &["Microsoft-Windows-WHEA-Logger"], ids: &[18], max_level: None },
+    EventDef {
+        key: "disk_events",
+        channel: "System",
+        providers: &["disk"],
+        ids: &[7, 51, 153],
+        max_level: None,
+    },
+    EventDef {
+        key: "bsod",
+        channel: "System",
+        providers: &["Microsoft-Windows-WER-SystemErrorReporting"],
+        ids: &[1001],
+        max_level: None,
+    },
+    EventDef {
+        key: "unexpected_shutdown",
+        channel: "System",
+        providers: &["Microsoft-Windows-Kernel-Power"],
+        ids: &[41],
+        max_level: None,
+    },
+    EventDef {
+        key: "unexpected_stop_6008",
+        channel: "System",
+        providers: &["EventLog"],
+        ids: &[6008],
+        max_level: None,
+    },
+    EventDef {
+        key: "whea_corrected",
+        channel: "System",
+        providers: &["Microsoft-Windows-WHEA-Logger"],
+        ids: &[17, 19, 47],
+        max_level: None,
+    },
+    EventDef {
+        key: "whea_fatal",
+        channel: "System",
+        providers: &["Microsoft-Windows-WHEA-Logger"],
+        ids: &[18],
+        max_level: None,
+    },
     // Ntfs 98 は「ボリュームは正常です」という情報イベントも出るため、警告以上だけを数える
-    EventDef { key: "ntfs_corruption", channel: "System", providers: &["Ntfs", "Microsoft-Windows-Ntfs"], ids: &[55, 98], max_level: Some(3) },
-    EventDef { key: "gpu_recovery", channel: "System", providers: &["Display"], ids: &[4101], max_level: None },
-    EventDef { key: "cpu_throttle", channel: "System", providers: &["Microsoft-Windows-Kernel-Processor-Power"], ids: &[37], max_level: None },
-    EventDef { key: "memory_exhaustion", channel: "System", providers: &["Microsoft-Windows-Resource-Exhaustion-Detector"], ids: &[2004], max_level: None },
-    EventDef { key: "wu_failures", channel: "System", providers: &["Microsoft-Windows-WindowsUpdateClient"], ids: &[20], max_level: None },
+    EventDef {
+        key: "ntfs_corruption",
+        channel: "System",
+        providers: &["Ntfs", "Microsoft-Windows-Ntfs"],
+        ids: &[55, 98],
+        max_level: Some(3),
+    },
+    EventDef {
+        key: "gpu_recovery",
+        channel: "System",
+        providers: &["Display"],
+        ids: &[4101],
+        max_level: None,
+    },
+    EventDef {
+        key: "cpu_throttle",
+        channel: "System",
+        providers: &["Microsoft-Windows-Kernel-Processor-Power"],
+        ids: &[37],
+        max_level: None,
+    },
+    EventDef {
+        key: "memory_exhaustion",
+        channel: "System",
+        providers: &["Microsoft-Windows-Resource-Exhaustion-Detector"],
+        ids: &[2004],
+        max_level: None,
+    },
+    EventDef {
+        key: "wu_failures",
+        channel: "System",
+        providers: &["Microsoft-Windows-WindowsUpdateClient"],
+        ids: &[20],
+        max_level: None,
+    },
 ];
 
 #[cfg(windows)]
@@ -43,10 +109,18 @@ pub fn build_xpath(def: &EventDef, period_ms: u64) -> String {
         .map(|p| format!("@Name='{p}'"))
         .collect::<Vec<_>>()
         .join(" or ");
-    let ids = def.ids.iter().map(|i| format!("EventID={i}")).collect::<Vec<_>>().join(" or ");
+    let ids = def
+        .ids
+        .iter()
+        .map(|i| format!("EventID={i}"))
+        .collect::<Vec<_>>()
+        .join(" or ");
     let level = match def.max_level {
         Some(max) => {
-            let l = (1..=max).map(|l| format!("Level={l}")).collect::<Vec<_>>().join(" or ");
+            let l = (1..=max)
+                .map(|l| format!("Level={l}"))
+                .collect::<Vec<_>>()
+                .join(" or ");
             format!(" and ({l})")
         }
         None => String::new(),
@@ -71,7 +145,11 @@ impl Drop for Handle {
 
 #[cfg(windows)]
 fn query(channel: &str, xpath: &str, reverse: bool) -> windows::core::Result<Handle> {
-    let dir = if reverse { EvtQueryReverseDirection.0 } else { EvtQueryForwardDirection.0 };
+    let dir = if reverse {
+        EvtQueryReverseDirection.0
+    } else {
+        EvtQueryForwardDirection.0
+    };
     let h = unsafe {
         EvtQuery(
             None,
@@ -110,7 +188,8 @@ fn for_each_event(rs: &Handle, limit: Option<usize>, mut f: impl FnMut(EVT_HANDL
 /// 指定したイベントの件数を数える。チャネルが開けないなどの失敗は Err
 pub fn count(def: &EventDef, period_days: u32) -> Result<u64, String> {
     let ms = period_days as u64 * 86_400_000;
-    let rs = query(def.channel, &build_xpath(def, ms), false).map_err(|e| e.message().to_string())?;
+    let rs =
+        query(def.channel, &build_xpath(def, ms), false).map_err(|e| e.message().to_string())?;
     Ok(for_each_event(&rs, None, |_| {}))
 }
 
@@ -135,7 +214,11 @@ fn render_xml(h: EVT_HANDLE) -> Option<String> {
         )
         .ok()?;
         let len = (used as usize / 2).min(buf.len());
-        Some(String::from_utf16_lossy(&buf[..len]).trim_end_matches('\0').to_string())
+        Some(
+            String::from_utf16_lossy(&buf[..len])
+                .trim_end_matches('\0')
+                .to_string(),
+        )
     }
 }
 
@@ -157,7 +240,9 @@ pub fn extract_system_time(xml: &str) -> Option<chrono::DateTime<chrono::Utc>> {
         if let Some(i) = xml.find(pat) {
             let rest = &xml[i + pat.len()..];
             let end = rest.find(['\'', '"'])?;
-            return chrono::DateTime::parse_from_rfc3339(&rest[..end]).ok().map(|d| d.to_utc());
+            return chrono::DateTime::parse_from_rfc3339(&rest[..end])
+                .ok()
+                .map(|d| d.to_utc());
         }
     }
     None
@@ -168,8 +253,12 @@ pub fn extract_system_time(xml: &str) -> Option<chrono::DateTime<chrono::Utc>> {
 pub fn boot_times(period_days: u32) -> Result<Vec<f64>, String> {
     let ms = period_days as u64 * 86_400_000;
     let xpath = format!("*[System[(EventID=100) and TimeCreated[timediff(@SystemTime) <= {ms}]]]");
-    let rs = query("Microsoft-Windows-Diagnostics-Performance/Operational", &xpath, false)
-        .map_err(|e| e.message().to_string())?;
+    let rs = query(
+        "Microsoft-Windows-Diagnostics-Performance/Operational",
+        &xpath,
+        false,
+    )
+    .map_err(|e| e.message().to_string())?;
     let mut out = Vec::new();
     for_each_event(&rs, None, |h| {
         if let Some(xml) = render_xml(h) {
@@ -202,7 +291,10 @@ mod tests {
 
     #[test]
     fn xpath_shape() {
-        let d = &EVENT_DEFS.iter().find(|d| d.key == "ntfs_corruption").unwrap();
+        let d = &EVENT_DEFS
+            .iter()
+            .find(|d| d.key == "ntfs_corruption")
+            .unwrap();
         let x = build_xpath(d, 1000);
         assert_eq!(
             x,
@@ -214,6 +306,9 @@ mod tests {
     fn parse_render_xml() {
         let xml = "<Event><System><TimeCreated SystemTime='2026-11-01T01:02:03.1234567Z'/></System><EventData><Data Name='BootTime'>45210</Data></EventData></Event>";
         assert_eq!(extract_data(xml, "BootTime").as_deref(), Some("45210"));
-        assert_eq!(extract_system_time(xml).unwrap().to_rfc3339(), "2026-11-01T01:02:03.123456700+00:00");
+        assert_eq!(
+            extract_system_time(xml).unwrap().to_rfc3339(),
+            "2026-11-01T01:02:03.123456700+00:00"
+        );
     }
 }

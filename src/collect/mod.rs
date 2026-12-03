@@ -14,7 +14,9 @@ pub fn collect(cfg: &Config) -> Facts {
     let mut f = base_facts(cfg);
     f.is_admin = unsafe { windows::Win32::UI::Shell::IsUserAnAdmin().as_bool() };
     if !f.is_admin {
-        f.warnings.push("管理者権限で実行されていないため、一部の値が取得できない可能性があります".into());
+        f.warnings.push(
+            "管理者権限で実行されていないため、一部の値が取得できない可能性があります".into(),
+        );
     }
 
     step("端末・OS 情報", || wmi_data::collect_cimv2(&mut f));
@@ -29,7 +31,8 @@ pub fn collect(cfg: &Config) -> Facts {
                 }
                 Err(e) => {
                     f.events.insert(def.key.to_string(), None);
-                    f.warnings.push(format!("イベント {} を集計できませんでした: {e}", def.key));
+                    f.warnings
+                        .push(format!("イベント {} を集計できませんでした: {e}", def.key));
                 }
             }
         }
@@ -45,18 +48,25 @@ pub fn collect(cfg: &Config) -> Facts {
                 }
             }
             Ok(None) => {}
-            Err(e) => f.warnings.push(format!("システムログの保存期間を確認できませんでした: {e}")),
+            Err(e) => f
+                .warnings
+                .push(format!("システムログの保存期間を確認できませんでした: {e}")),
         }
     });
 
-    step("起動時間", || match events::boot_times(cfg.period_days) {
-        Ok(v) => {
-            if v.is_empty() {
-                f.warnings.push("集計期間内に起動時間の記録がありません".into());
+    step("起動時間", || {
+        match events::boot_times(cfg.period_days) {
+            Ok(v) => {
+                if v.is_empty() {
+                    f.warnings
+                        .push("集計期間内に起動時間の記録がありません".into());
+                }
+                f.boot_times_sec = v;
             }
-            f.boot_times_sec = v;
+            Err(e) => f
+                .warnings
+                .push(format!("起動時間を取得できませんでした: {e}")),
         }
-        Err(e) => f.warnings.push(format!("起動時間を取得できませんでした: {e}")),
     });
 
     f
@@ -73,13 +83,16 @@ fn step(name: &str, run: impl FnOnce()) {
 #[cfg(not(windows))]
 pub fn collect(cfg: &Config) -> Facts {
     let mut f = base_facts(cfg);
-    f.warnings.push("このツールは Windows 専用です。値は収集されていません".into());
+    f.warnings
+        .push("このツールは Windows 専用です。値は収集されていません".into());
     f
 }
 
 fn base_facts(cfg: &Config) -> Facts {
     Facts {
-        collected_at: chrono::Local::now().format("%Y-%m-%dT%H:%M:%S%:z").to_string(),
+        collected_at: chrono::Local::now()
+            .format("%Y-%m-%dT%H:%M:%S%:z")
+            .to_string(),
         tool_version: env!("CARGO_PKG_VERSION").to_string(),
         hostname: std::env::var("COMPUTERNAME").unwrap_or_else(|_| "unknown".into()),
         system_drive: std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into()),

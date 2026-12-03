@@ -68,7 +68,11 @@ pub fn median(v: &[f64]) -> Option<f64> {
     let mut s = v.to_vec();
     s.sort_by(|a, b| a.partial_cmp(b).unwrap());
     let n = s.len();
-    Some(if n % 2 == 1 { s[n / 2] } else { (s[n / 2 - 1] + s[n / 2]) / 2.0 })
+    Some(if n % 2 == 1 {
+        s[n / 2]
+    } else {
+        (s[n / 2 - 1] + s[n / 2]) / 2.0
+    })
 }
 
 /// Enterprise / Education 系の SKU（Win32_OperatingSystem.OperatingSystemSKU）
@@ -145,9 +149,18 @@ pub fn is_enterprise_edition(sku: Option<u32>, caption: &str) -> bool {
 }
 
 /// OS がサポート中なら Some(true)。判定できなければ None
-pub fn os_supported(cfg: &OsSupportConfig, build: u32, enterprise: bool, today: NaiveDate) -> Option<bool> {
+pub fn os_supported(
+    cfg: &OsSupportConfig,
+    build: u32,
+    enterprise: bool,
+    today: NaiveDate,
+) -> Option<bool> {
     if let Some(b) = cfg.builds.iter().find(|b| b.build == build) {
-        let end = if enterprise { b.enterprise_end.unwrap_or(b.consumer_end) } else { b.consumer_end };
+        let end = if enterprise {
+            b.enterprise_end.unwrap_or(b.consumer_end)
+        } else {
+            b.consumer_end
+        };
         return Some(today <= end);
     }
     let max_known = cfg.builds.iter().map(|b| b.build).max()?;
@@ -163,7 +176,11 @@ pub fn os_supported(cfg: &OsSupportConfig, build: u32, enterprise: bool, today: 
 
 impl Facts {
     /// 評価に使う値（指標キー → 値）を作る
-    pub fn to_values(&self, os_cfg: &OsSupportConfig, today: NaiveDate) -> BTreeMap<String, Option<f64>> {
+    pub fn to_values(
+        &self,
+        os_cfg: &OsSupportConfig,
+        today: NaiveDate,
+    ) -> BTreeMap<String, Option<f64>> {
         let mut v: BTreeMap<String, Option<f64>> = BTreeMap::new();
         let disks = &self.disks;
 
@@ -178,13 +195,21 @@ impl Facts {
         v.insert("disk_wear".into(), max_opt(disks.iter().map(|d| d.wear)));
         let errs: Vec<f64> = disks
             .iter()
-            .filter_map(|d| match (d.read_errors_uncorrected, d.write_errors_uncorrected) {
-                (None, None) => None,
-                (r, w) => Some(r.unwrap_or(0.0) + w.unwrap_or(0.0)),
-            })
+            .filter_map(
+                |d| match (d.read_errors_uncorrected, d.write_errors_uncorrected) {
+                    (None, None) => None,
+                    (r, w) => Some(r.unwrap_or(0.0) + w.unwrap_or(0.0)),
+                },
+            )
             .collect();
-        v.insert("disk_uncorrected_errors".into(), (!errs.is_empty()).then(|| errs.iter().sum()));
-        v.insert("power_on_hours".into(), max_opt(disks.iter().map(|d| d.power_on_hours)));
+        v.insert(
+            "disk_uncorrected_errors".into(),
+            (!errs.is_empty()).then(|| errs.iter().sum()),
+        );
+        v.insert(
+            "power_on_hours".into(),
+            max_opt(disks.iter().map(|d| d.power_on_hours)),
+        );
 
         for key in [
             "disk_events",
@@ -198,7 +223,10 @@ impl Facts {
             "memory_exhaustion",
             "wu_failures",
         ] {
-            v.insert(key.into(), self.events.get(key).copied().flatten().map(|n| n as f64));
+            v.insert(
+                key.into(),
+                self.events.get(key).copied().flatten().map(|n| n as f64),
+            );
         }
 
         v.insert("stability_index".into(), self.stability_index);
@@ -214,7 +242,10 @@ impl Facts {
         v.insert("battery_health".into(), battery);
 
         v.insert("memory_gb".into(), self.memory_gb);
-        v.insert("boot_time_sec".into(), median(&self.boot_times_sec).map(|s| (s * 10.0).round() / 10.0));
+        v.insert(
+            "boot_time_sec".into(),
+            median(&self.boot_times_sec).map(|s| (s * 10.0).round() / 10.0),
+        );
         let free_pct = match (self.system_free_gb, self.system_size_gb) {
             (Some(f), Some(s)) if s > 0.0 => Some((f / s * 1000.0).round() / 10.0),
             _ => None,
@@ -223,7 +254,8 @@ impl Facts {
 
         v.insert(
             "days_since_patch".into(),
-            self.last_patch_date.map(|d| (today - d).num_days().max(0) as f64),
+            self.last_patch_date
+                .map(|d| (today - d).num_days().max(0) as f64),
         );
         v.insert(
             "os_supported".into(),
@@ -236,7 +268,8 @@ impl Facts {
 }
 
 fn max_opt(it: impl Iterator<Item = Option<f64>>) -> Option<f64> {
-    it.flatten().fold(None, |acc, x| Some(acc.map_or(x, |a: f64| a.max(x))))
+    it.flatten()
+        .fold(None, |acc, x| Some(acc.map_or(x, |a: f64| a.max(x))))
 }
 
 /// Win32_QuickFixEngineering.InstalledOn の文字列を日付に変換する
@@ -289,19 +322,49 @@ mod tests {
     fn edition_by_sku() {
         // SKU が既知のときは Caption を見ない
         assert!(!is_enterprise_edition(Some(48), "Microsoft Windows 11 Pro"));
-        assert!(!is_enterprise_edition(Some(48), "Microsoft Windows 11 Enterprise"));
-        assert!(!is_enterprise_edition(Some(164), "Microsoft Windows 11 Pro Education"));
-        assert!(!is_enterprise_edition(Some(165), "Microsoft Windows 11 Pro Education N"));
-        assert!(!is_enterprise_edition(Some(161), "Microsoft Windows 11 Pro for Workstations"));
-        assert!(is_enterprise_edition(Some(121), "Microsoft Windows 11 Education"));
+        assert!(!is_enterprise_edition(
+            Some(48),
+            "Microsoft Windows 11 Enterprise"
+        ));
+        assert!(!is_enterprise_edition(
+            Some(164),
+            "Microsoft Windows 11 Pro Education"
+        ));
+        assert!(!is_enterprise_edition(
+            Some(165),
+            "Microsoft Windows 11 Pro Education N"
+        ));
+        assert!(!is_enterprise_edition(
+            Some(161),
+            "Microsoft Windows 11 Pro for Workstations"
+        ));
+        assert!(is_enterprise_edition(
+            Some(121),
+            "Microsoft Windows 11 Education"
+        ));
         assert!(is_enterprise_edition(Some(121), ""));
-        assert!(is_enterprise_edition(Some(4), "Microsoft Windows 11 Enterprise"));
+        assert!(is_enterprise_edition(
+            Some(4),
+            "Microsoft Windows 11 Enterprise"
+        ));
         assert!(is_enterprise_edition(Some(4), "Microsoft Windows 11 Pro"));
         // Enterprise 系の追加 SKU
-        assert!(is_enterprise_edition(Some(188), "Microsoft Windows 11 IoT Enterprise"));
-        assert!(is_enterprise_edition(Some(191), "Microsoft Windows 11 IoT Enterprise LTSC"));
-        assert!(is_enterprise_edition(Some(171), "Microsoft Windows 11 Enterprise G"));
-        assert!(is_enterprise_edition(Some(140), "Microsoft Windows 11 Enterprise"));
+        assert!(is_enterprise_edition(
+            Some(188),
+            "Microsoft Windows 11 IoT Enterprise"
+        ));
+        assert!(is_enterprise_edition(
+            Some(191),
+            "Microsoft Windows 11 IoT Enterprise LTSC"
+        ));
+        assert!(is_enterprise_edition(
+            Some(171),
+            "Microsoft Windows 11 Enterprise G"
+        ));
+        assert!(is_enterprise_edition(
+            Some(140),
+            "Microsoft Windows 11 Enterprise"
+        ));
         for s in [141, 172, 205, 206, 207] {
             assert!(is_enterprise_edition(Some(s), ""));
         }
@@ -312,14 +375,35 @@ mod tests {
     #[test]
     fn edition_unknown_sku_uses_caption() {
         // 未知の SKU は Caption で判定
-        assert!(is_enterprise_edition(Some(9999), "Microsoft Windows 11 Enterprise"));
-        assert!(is_enterprise_edition(Some(9999), "Microsoft Windows 11 Education"));
-        assert!(!is_enterprise_edition(Some(9999), "Microsoft Windows 11 Pro Education"));
-        assert!(!is_enterprise_edition(Some(9999), "Microsoft Windows 11 Pro"));
+        assert!(is_enterprise_edition(
+            Some(9999),
+            "Microsoft Windows 11 Enterprise"
+        ));
+        assert!(is_enterprise_edition(
+            Some(9999),
+            "Microsoft Windows 11 Education"
+        ));
+        assert!(!is_enterprise_edition(
+            Some(9999),
+            "Microsoft Windows 11 Pro Education"
+        ));
+        assert!(!is_enterprise_edition(
+            Some(9999),
+            "Microsoft Windows 11 Pro"
+        ));
         // 既知の Home/Pro 系 SKU は Caption より優先
-        assert!(!is_enterprise_edition(Some(164), "Microsoft Windows 11 Education"));
-        assert!(!is_enterprise_edition(Some(48), "Microsoft Windows 11 Enterprise"));
-        assert!(!is_enterprise_edition(Some(101), "Microsoft Windows 11 Enterprise"));
+        assert!(!is_enterprise_edition(
+            Some(164),
+            "Microsoft Windows 11 Education"
+        ));
+        assert!(!is_enterprise_edition(
+            Some(48),
+            "Microsoft Windows 11 Enterprise"
+        ));
+        assert!(!is_enterprise_edition(
+            Some(101),
+            "Microsoft Windows 11 Enterprise"
+        ));
     }
 
     #[test]
@@ -327,14 +411,35 @@ mod tests {
         // SKU が取れないときは Caption で判定
         assert!(!is_enterprise_edition(None, "Microsoft Windows 11 Pro"));
         assert!(!is_enterprise_edition(None, "Microsoft Windows 11 Home"));
-        assert!(!is_enterprise_edition(None, "Microsoft Windows 11 Pro Education"));
-        assert!(!is_enterprise_edition(None, "Microsoft Windows 11 Pro for Workstations"));
-        assert!(is_enterprise_edition(None, "Microsoft Windows 11 Education"));
-        assert!(is_enterprise_edition(None, "Microsoft Windows 11 Enterprise"));
-        assert!(is_enterprise_edition(None, "Microsoft Windows 11 ENTERPRISE"));
+        assert!(!is_enterprise_edition(
+            None,
+            "Microsoft Windows 11 Pro Education"
+        ));
+        assert!(!is_enterprise_edition(
+            None,
+            "Microsoft Windows 11 Pro for Workstations"
+        ));
+        assert!(is_enterprise_edition(
+            None,
+            "Microsoft Windows 11 Education"
+        ));
+        assert!(is_enterprise_edition(
+            None,
+            "Microsoft Windows 11 Enterprise"
+        ));
+        assert!(is_enterprise_edition(
+            None,
+            "Microsoft Windows 11 ENTERPRISE"
+        ));
         // SKU 0（未定義）は取れなかった扱い
-        assert!(!is_enterprise_edition(Some(0), "Microsoft Windows 11 Pro Education"));
-        assert!(is_enterprise_edition(Some(0), "Microsoft Windows 11 Education"));
+        assert!(!is_enterprise_edition(
+            Some(0),
+            "Microsoft Windows 11 Pro Education"
+        ));
+        assert!(is_enterprise_edition(
+            Some(0),
+            "Microsoft Windows 11 Education"
+        ));
         assert!(!is_enterprise_edition(None, ""));
     }
 
@@ -352,7 +457,10 @@ mod tests {
         };
         // 2 つの終了日の間: Home/Pro は終了、Enterprise/Education はサポート中
         let today = d("2027-01-01");
-        let mut f = Facts { os_build: Some(26100), ..Default::default() };
+        let mut f = Facts {
+            os_build: Some(26100),
+            ..Default::default()
+        };
         f.os_is_enterprise = is_enterprise_edition(Some(164), "Microsoft Windows 11 Pro Education");
         assert_eq!(f.to_values(&cfg, today)["os_supported"], Some(0.0));
         f.os_is_enterprise = is_enterprise_edition(None, "Microsoft Windows 11 Pro Education");
@@ -395,7 +503,10 @@ mod tests {
         assert_eq!(parse_installed_on("20261112"), Some(d("2026-11-12")));
         assert_eq!(parse_installed_on(""), None);
         // 2021-01-01 00:00:00 UTC の FILETIME
-        assert_eq!(parse_installed_on("01d6dfd8d6d6c000"), Some(d("2021-01-01")));
+        assert_eq!(
+            parse_installed_on("01d6dfd8d6d6c000"),
+            Some(d("2021-01-01"))
+        );
     }
 
     #[test]
@@ -403,10 +514,27 @@ mod tests {
         let cfg = Config::default_embedded();
         let mut f = Facts::default();
         f.disks = vec![
-            DiskInfo { health_status: Some(0), wear: Some(12.0), power_on_hours: Some(8000.0), read_errors_uncorrected: Some(0.0), ..Default::default() },
-            DiskInfo { health_status: Some(1), wear: Some(30.0), power_on_hours: Some(100.0), write_errors_uncorrected: Some(2.0), ..Default::default() },
+            DiskInfo {
+                health_status: Some(0),
+                wear: Some(12.0),
+                power_on_hours: Some(8000.0),
+                read_errors_uncorrected: Some(0.0),
+                ..Default::default()
+            },
+            DiskInfo {
+                health_status: Some(1),
+                wear: Some(30.0),
+                power_on_hours: Some(100.0),
+                write_errors_uncorrected: Some(2.0),
+                ..Default::default()
+            },
         ];
-        f.battery = BatteryInfo { present: true, design_mwh: Some(50000.0), full_charge_mwh: Some(42000.0), ..Default::default() };
+        f.battery = BatteryInfo {
+            present: true,
+            design_mwh: Some(50000.0),
+            full_charge_mwh: Some(42000.0),
+            ..Default::default()
+        };
         f.system_free_gb = Some(50.0);
         f.system_size_gb = Some(250.0);
         f.boot_times_sec = vec![40.0, 90.0, 50.0];

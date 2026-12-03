@@ -27,10 +27,21 @@ struct Args {
 }
 
 fn parse_args() -> Result<Args, String> {
-    let mut a = Args { config: None, out: None, no_file: false, no_pause: false, write_config: None, help: false };
+    let mut a = Args {
+        config: None,
+        out: None,
+        no_file: false,
+        no_pause: false,
+        write_config: None,
+        help: false,
+    };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
-        let mut value = |name: &str| it.next().map(PathBuf::from).ok_or(format!("{name} には値が必要です"));
+        let mut value = |name: &str| {
+            it.next()
+                .map(PathBuf::from)
+                .ok_or(format!("{name} には値が必要です"))
+        };
         match arg.as_str() {
             "--config" | "-c" => a.config = Some(value("--config")?),
             "--out" | "-o" => a.out = Some(value("--out")?),
@@ -136,7 +147,10 @@ fn run(args: &Args) -> i32 {
     print!("{}", report::render_console(&cfg, &facts, &eval));
 
     if !args.no_file {
-        let dir = args.out.clone().unwrap_or_else(|| exe_dir().join("results"));
+        let dir = args
+            .out
+            .clone()
+            .unwrap_or_else(|| exe_dir().join("results"));
         match report::write_files(&dir, &cfg, &source, &facts, &eval) {
             Ok(w) => {
                 println!(" 結果を保存しました:");
