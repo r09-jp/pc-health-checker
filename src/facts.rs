@@ -213,6 +213,18 @@ mod tests {
     }
 
     #[test]
+    fn os_support_26h1_enterprise_end() {
+        let c = Config::default_embedded().os_support;
+        // 26H1 Enterprise/Education は 2029-03-13 までサポート
+        assert_eq!(os_supported(&c, 28000, true, d("2028-03-15")), Some(true));
+        assert_eq!(os_supported(&c, 28000, true, d("2029-03-13")), Some(true));
+        assert_eq!(os_supported(&c, 28000, true, d("2029-03-14")), Some(false));
+        // 26H1 Home/Pro は 2028-03-14 まで
+        assert_eq!(os_supported(&c, 28000, false, d("2028-03-14")), Some(true));
+        assert_eq!(os_supported(&c, 28000, false, d("2028-03-15")), Some(false));
+    }
+
+    #[test]
     fn os_support_26h2() {
         // 内蔵設定に 26H2（ビルド 26300）が登録されていること
         let c = Config::default_embedded().os_support;
