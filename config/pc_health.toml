@@ -5,7 +5,7 @@
 #  （しきい値や重みを変えても再ビルドは不要です）
 # =====================================================================
 
-# イベントログを集計する期間（日）
+# イベントログ（Mac ではパニックレポート）を集計する期間（日）
 period_days = 30
 
 # ---------------------------------------------------------------------
@@ -26,7 +26,7 @@ c = 50
 
 # ---------------------------------------------------------------------
 # OS サポート判定
-#   ビルド番号ごとのサービス終了日（この日まで「サポート中」）。
+#   Windows: ビルド番号ごとのサービス終了日（この日まで「サポート中」）。
 #   consumer_end   : Home / Pro
 #   enterprise_end : Enterprise / Education（省略時は consumer_end を使用）
 #   最新情報は「Windows 11 release information」で確認して更新してください。
@@ -34,6 +34,12 @@ c = 50
 [os_support]
 # 一覧にあるどのビルドより新しいビルドは「サポート中」とみなす
 unknown_newer_build_is_supported = true
+
+# macOS: Apple は終了日を公表していないため、「最新を含む直近 3 メジャーバージョン」を
+# サポート中とみなす慣例に合わせ、サポート中とみなす最も古いメジャーバージョンを指定します。
+# 新しい macOS が出たら（例年 9 月ごろ）次のバージョンに更新してください（15 の次は 26）。これより新しいバージョンはサポート中として扱います。
+[os_support.macos]
+min_supported_major = 15   # 15 = Sequoia, 26 = Tahoe
 
 [[os_support.builds]]
 build = 22631
@@ -74,6 +80,7 @@ enterprise_end = "2029-03-13"
 #   bands     : 上から順に判定し、最初に当てはまった点数
 #   else_score: どれにも当てはまらないときの点数
 #   ko_at_least / ko_below : 該当したら総合ランクを D にする
+#   os        : 対象 OS（"windows" / "macos"）。省略するとすべての OS で使う
 #   値が取得できなかった指標は採点から除外し、残りで重みを配分し直します
 # =====================================================================
 
@@ -111,6 +118,7 @@ else_score = 0
 
 [[metrics]]
 key = "disk_events"
+os = "windows"
 label = "ディスク関連イベント(7/51/153)"
 unit = "件"
 category = "health"
@@ -121,6 +129,7 @@ else_score = 0
 
 [[metrics]]
 key = "bsod"
+os = "windows"
 label = "BSOD(1001)"
 unit = "件"
 category = "health"
@@ -131,6 +140,7 @@ else_score = 0
 
 [[metrics]]
 key = "unexpected_shutdown"
+os = "windows"
 label = "予期しない再起動(41)"
 unit = "件"
 category = "health"
@@ -141,6 +151,7 @@ else_score = 0
 
 [[metrics]]
 key = "whea_corrected"
+os = "windows"
 label = "WHEAエラー(17/19/47)"
 unit = "件"
 category = "health"
@@ -151,6 +162,7 @@ else_score = 0
 
 [[metrics]]
 key = "whea_fatal"
+os = "windows"
 label = "WHEA致命的エラー(18)"
 unit = "件"
 category = "health"
@@ -162,6 +174,7 @@ ko_at_least = 1
 
 [[metrics]]
 key = "ntfs_corruption"
+os = "windows"
 label = "NTFS破損(55/98)"
 unit = "件"
 category = "health"
@@ -171,7 +184,19 @@ bands = [{ below = 1, score = 100 }, { below = 2, score = 40 }]
 else_score = 0
 
 [[metrics]]
+key = "kernel_panic"
+os = "macos"
+label = "カーネルパニック"
+unit = "件"
+category = "health"
+weight = 1.0
+direction = "lower"
+bands = [{ below = 1, score = 100 }, { below = 2, score = 70 }, { below = 3, score = 40 }]
+else_score = 0
+
+[[metrics]]
 key = "stability_index"
+os = "windows"
 label = "システム安定性指数"
 category = "health"
 weight = 1.0
@@ -203,6 +228,7 @@ else_score = 0
 
 [[metrics]]
 key = "memory_exhaustion"
+os = "windows"
 label = "メモリ不足イベント(2004)"
 unit = "件"
 category = "comfort"
@@ -213,6 +239,7 @@ else_score = 0
 
 [[metrics]]
 key = "cpu_throttle"
+os = "windows"
 label = "CPU速度制限イベント(37)"
 unit = "件"
 category = "comfort"
@@ -223,6 +250,7 @@ else_score = 0
 
 [[metrics]]
 key = "boot_time_sec"
+os = "windows"
 label = "起動時間(中央値)"
 unit = "秒"
 category = "comfort"
@@ -243,6 +271,7 @@ else_score = 0
 
 [[metrics]]
 key = "gpu_recovery"
+os = "windows"
 label = "GPUドライバー回復(4101)"
 unit = "件"
 category = "comfort"
@@ -274,6 +303,7 @@ else_score = 0
 
 [[metrics]]
 key = "wu_failures"
+os = "windows"
 label = "Windows Update失敗(20)"
 unit = "件"
 category = "maintenance"

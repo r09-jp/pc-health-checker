@@ -1,7 +1,7 @@
 name: release
 
 # main の Cargo.toml の version が変わったら（またはこのワークフローを手動実行したら）、
-# Windows でテスト・ビルドし、v<version> のリリースを作って実行用 zip を添付する。
+# Windows と macOS でテスト・ビルドし、v<version> のリリースを作って実行用 zip を添付する。
 # 同じバージョンのリリースが既にある場合は何もしない。
 on:
   push:
@@ -15,56 +15,108 @@ permissions:
   contents: write
 
 jobs:
-  release:
-    runs-on: windows-latest
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.ver.outputs.tag }}
+      exists: ${{ steps.ver.outputs.exists }}
     steps:
       - uses: actions/checkout@v5
 
       - name: Read version
         id: ver
-        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $v = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
-          $tag = "v$v"
-          "tag=$tag" >> $env:GITHUB_OUTPUT
-          gh release view $tag 2>$null | Out-Null
-          if ($LASTEXITCODE -eq 0) {
-            Write-Host "$tag は既にリリース済みのためスキップします"
-            "exists=true" >> $env:GITHUB_OUTPUT
-          } else {
-            "exists=false" >> $env:GITHUB_OUTPUT
-          }
-          exit 0
+          v=$(sed -n 's/^version *= *"\([^"]*\)".*/\1/p' Cargo.toml | head -n 1)
+          tag="v$v"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "$tag は既にリリース済みのためスキップします"
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  windows:
+    needs: version
+    if: needs.version.outputs.exists == 'false'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
 
       - name: Test
-        if: steps.ver.outputs.exists == 'false'
         run: cargo test --release
 
       - name: Build
-        if: steps.ver.outputs.exists == 'false'
         run: cargo build --release
 
       - name: Package
-        if: steps.ver.outputs.exists == 'false'
         shell: pwsh
         run: |
-          $name = "pc-health-checker_${{ steps.ver.outputs.tag }}_win64"
+          $name = "pc-health-checker_${{ needs.version.outputs.tag }}_win64"
           New-Item -ItemType Directory -Path $name | Out-Null
           Copy-Item target/release/pc-health.exe, config/pc_health.toml, README.md -Destination $name
           Compress-Archive -Path $name -DestinationPath "$name.zip"
           (Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower() + "  $name.zip" | Out-File -Encoding ascii "$name.zip.sha256"
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: pc-health-checker_*_win64.zip*
+
+  macos:
+    needs: version
+    if: needs.version.outputs.exists == 'false'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Test
+        run: cargo test --release
+
+      # Apple シリコンと Intel の両方で動くユニバーサルバイナリにする
+      - name: Build
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          cargo build --release --target aarch64-apple-darwin
+          cargo build --release --target x86_64-apple-darwin
+          lipo -create -output pc-health \
+            target/aarch64-apple-darwin/release/pc-health \
+            target/x86_64-apple-darwin/release/pc-health
+          # 署名なしだと Apple シリコンで起動できないため、アドホック署名をする
+          codesign --force --sign - pc-health
+          lipo -info pc-health
+
+      - name: Package
+        run: |
+          name="pc-health-checker_${{ needs.version.outputs.tag }}_macos"
+          mkdir "$name"
+          cp pc-health config/pc_health.toml README.md "$name/"
+          chmod +x "$name/pc-health"
+          ditto -c -k --keepParent "$name" "$name.zip"
+          shasum -a 256 "$name.zip" > "$name.zip.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: pc-health-checker_*_macos.zip*
+
+  publish:
+    needs: [version, windows, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+
       - name: Publish release
-        if: steps.ver.outputs.exists == 'false'
-        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "${{ steps.ver.outputs.tag }}"
-          $name = "pc-health-checker_${tag}_win64"
-          gh release create $tag "$name.zip" "$name.zip.sha256" `
-            --target "${{ github.sha }}" `
-            --title "pc-health-checker $tag" `
-            --notes "実行用 zip（pc-health.exe・設定ファイル・README）。展開して pc-health.exe を実行してください。"
+          tag="${{ needs.version.outputs.tag }}"
+          gh release create "$tag" pc-health-checker_* \
+            --repo "${{ github.repository }}" \
+            --target "${{ github.sha }}" \
+            --title "pc-health-checker $tag" \
+            --notes "実行用 zip（実行ファイル・設定ファイル・README）。Windows は _win64.zip、Mac は _macos.zip を展開して pc-health を実行してください。"

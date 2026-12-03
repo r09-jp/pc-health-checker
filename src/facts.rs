@@ -29,12 +29,16 @@ pub struct BatteryInfo {
     pub full_charge_mwh: Option<f64>,
     pub cycle_count: Option<f64>,
     pub source: String,
+    /// 容量の単位。空なら mWh（Mac は mAh）
+    pub capacity_unit: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Facts {
     pub collected_at: String,
     pub tool_version: String,
+    /// "windows" / "macos"
+    pub platform: String,
     pub is_admin: bool,
     pub hostname: String,
     pub manufacturer: Option<String>,
@@ -42,6 +46,8 @@ pub struct Facts {
     pub serial: Option<String>,
     pub os_caption: Option<String>,
     pub os_build: Option<u32>,
+    /// macOS のバージョン（例: "15.6.1"）。Windows では None
+    pub os_version: Option<String>,
     pub os_is_enterprise: bool,
     pub period_days: u32,
     /// システムログに残っている最古のイベントからの日数
@@ -176,6 +182,13 @@ pub fn is_enterprise_edition(sku: Option<u32>, caption: &str) -> bool {
     c.contains("enterprise") || c.contains("education")
 }
 
+/// macOS のバージョン文字列（"15.6.1"）がサポート中なら Some(true)。判定できなければ None
+pub fn macos_supported(cfg: &OsSupportConfig, version: &str) -> Option<bool> {
+    let major: u32 = version.trim().split('.').next()?.parse().ok()?;
+    let min = cfg.macos.min_supported_major?;
+    Some(major >= min)
+}
+
 /// OS がサポート中なら Some(true)。判定できなければ None
 pub fn os_supported(
     cfg: &OsSupportConfig,
@@ -250,6 +263,7 @@ impl Facts {
             "cpu_throttle",
             "memory_exhaustion",
             "wu_failures",
+            "kernel_panic",
         ] {
             v.insert(
                 key.into(),
@@ -285,11 +299,17 @@ impl Facts {
             self.last_patch_date
                 .map(|d| (today - d).num_days().max(0) as f64),
         );
-        v.insert(
-            "os_supported".into(),
+        let supported = if self.platform == "macos" {
+            self.os_version
+                .as_deref()
+                .and_then(|ver| macos_supported(os_cfg, ver))
+        } else {
             self.os_build
                 .and_then(|b| os_supported(os_cfg, b, self.os_is_enterprise, today))
-                .map(|s| if s { 1.0 } else { 0.0 }),
+        };
+        v.insert(
+            "os_supported".into(),
+            supported.map(|s| if s { 1.0 } else { 0.0 }),
         );
         v
     }
@@ -302,6 +322,7 @@ fn max_opt(it: impl Iterator<Item = Option<f64>>) -> Option<f64> {
 
 /// Win32_QuickFixEngineering.InstalledOn の文字列を日付に変換する
 /// 形式は環境により "11/12/2026" "2026/11/12" "20261112" や 16 進の FILETIME がある
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn parse_installed_on(s: &str) -> Option<NaiveDate> {
     let s = s.trim();
     if s.is_empty() {
@@ -520,6 +541,7 @@ mod tests {
                 consumer_end: d("2026-10-13"),
                 enterprise_end: Some(d("2027-10-12")),
             }],
+            macos: Default::default(),
         };
         // 2 つの終了日の間: Home/Pro は終了、Enterprise/Education はサポート中
         let today = d("2027-01-01");
@@ -621,6 +643,42 @@ mod tests {
         assert_eq!(v["bsod"], Some(1.0));
         assert_eq!(v["cpu_throttle"], None);
         assert_eq!(v["stability_index"], None);
+    }
+
+    #[test]
+    fn macos_support_by_major() {
+        let c = Config::default_embedded().os_support;
+        let min = c.macos.min_supported_major.unwrap();
+        assert_eq!(macos_supported(&c, &format!("{min}.0")), Some(true));
+        assert_eq!(
+            macos_supported(&c, &format!("{}.7.4", min - 1)),
+            Some(false)
+        );
+        assert_eq!(macos_supported(&c, "99.1"), Some(true));
+        assert_eq!(macos_supported(&c, "abc"), None);
+        let none = OsSupportConfig {
+            unknown_newer_build_is_supported: true,
+            builds: vec![],
+            macos: Default::default(),
+        };
+        assert_eq!(macos_supported(&none, "15.0"), None);
+    }
+
+    #[test]
+    fn macos_values_use_version_not_build() {
+        let cfg = Config::default_embedded();
+        let mut f = Facts {
+            platform: "macos".into(),
+            os_version: Some("10.15.7".into()),
+            ..Default::default()
+        };
+        f.events.insert("kernel_panic".into(), Some(2));
+        let v = f.to_values(&cfg.os_support, d("2026-12-03"));
+        assert_eq!(v["os_supported"], Some(0.0));
+        assert_eq!(v["kernel_panic"], Some(2.0));
+        f.os_version = Some("99.0".into());
+        let v = f.to_values(&cfg.os_support, d("2026-12-03"));
+        assert_eq!(v["os_supported"], Some(1.0));
     }
 
     #[test]

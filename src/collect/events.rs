@@ -1,5 +1,8 @@
 //! イベントログの集計（wevtapi）
 
+// Windows 以外では使わない（XPath の組み立てなどはテストのため全 OS でコンパイルする）
+#![cfg_attr(not(windows), allow(dead_code))]
+
 #[cfg(windows)]
 use std::ffi::c_void;
 #[cfg(windows)]

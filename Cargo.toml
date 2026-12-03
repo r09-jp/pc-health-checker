@@ -3,7 +3,7 @@ name = "pc-health"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.91"
-description = "Windows 11 PC の状態を定量評価して総合スコアを出すツール"
+description = "Windows 11 / macOS の PC の状態を定量評価して総合スコアを出すツール"
 build = "build.rs"
 
 [dependencies]
