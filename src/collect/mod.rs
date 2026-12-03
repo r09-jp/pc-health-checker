@@ -3,11 +3,19 @@
 pub mod events;
 #[cfg(windows)]
 pub mod flex;
+pub mod macos;
 #[cfg(windows)]
 pub mod wmi_data;
 
 use crate::config::Config;
 use crate::facts::Facts;
+
+/// 実行中の OS（設定ファイルの指標の `os` と同じ表記）
+pub const PLATFORM: &str = if cfg!(target_os = "macos") {
+    "macos"
+} else {
+    "windows"
+};
 
 #[cfg(windows)]
 pub fn collect(cfg: &Config) -> Facts {
@@ -80,11 +88,19 @@ fn step(name: &str, run: impl FnOnce()) {
     eprintln!(" 完了 ({:.1} 秒)", t.elapsed().as_secs_f64());
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 pub fn collect(cfg: &Config) -> Facts {
     let mut f = base_facts(cfg);
-    f.warnings
-        .push("このツールは Windows 専用です。値は収集されていません".into());
+    macos::collect(cfg, &mut f);
+    f
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn collect(cfg: &Config) -> Facts {
+    let mut f = base_facts(cfg);
+    f.warnings.push(
+        "このツールは Windows と macOS に対応しています。この OS では値を収集していません".into(),
+    );
     f
 }
 
@@ -94,8 +110,15 @@ fn base_facts(cfg: &Config) -> Facts {
             .format("%Y-%m-%dT%H:%M:%S%:z")
             .to_string(),
         tool_version: env!("CARGO_PKG_VERSION").to_string(),
-        hostname: std::env::var("COMPUTERNAME").unwrap_or_else(|_| "unknown".into()),
-        system_drive: std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into()),
+        platform: PLATFORM.to_string(),
+        hostname: std::env::var("COMPUTERNAME")
+            .or_else(|_| std::env::var("HOSTNAME"))
+            .unwrap_or_else(|_| "unknown".into()),
+        system_drive: if cfg!(windows) {
+            std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into())
+        } else {
+            "/".into()
+        },
         period_days: cfg.period_days,
         ..Default::default()
     }

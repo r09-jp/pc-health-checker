@@ -57,22 +57,27 @@ pub fn render_console(cfg: &Config, f: &Facts, e: &Evaluation) -> String {
         f.model.as_deref().unwrap_or("-")
     );
     let _ = writeln!(o, " シリアル : {}", f.serial.as_deref().unwrap_or("-"));
-    let ver = f
-        .os_build
-        .and_then(|b| cfg.os_support.builds.iter().find(|x| x.build == b))
-        .map(|x| format!(" {}", x.version))
-        .unwrap_or_default();
-    let _ = writeln!(
-        o,
-        " OS       : {} (ビルド {}{ver}){}",
-        f.os_caption.as_deref().unwrap_or("-"),
-        f.os_build.map_or("-".to_string(), |b| b.to_string()),
-        if f.os_is_enterprise {
-            " [Enterprise/Education]"
-        } else {
-            ""
-        }
-    );
+    let mac = f.platform == "macos";
+    if mac {
+        let _ = writeln!(o, " OS       : {}", f.os_caption.as_deref().unwrap_or("-"));
+    } else {
+        let ver = f
+            .os_build
+            .and_then(|b| cfg.os_support.builds.iter().find(|x| x.build == b))
+            .map(|x| format!(" {}", x.version))
+            .unwrap_or_default();
+        let _ = writeln!(
+            o,
+            " OS       : {} (ビルド {}{ver}){}",
+            f.os_caption.as_deref().unwrap_or("-"),
+            f.os_build.map_or("-".to_string(), |b| b.to_string()),
+            if f.os_is_enterprise {
+                " [Enterprise/Education]"
+            } else {
+                ""
+            }
+        );
+    }
     let when: String = f
         .collected_at
         .replacen('T', " ", 1)
@@ -145,9 +150,14 @@ pub fn render_console(cfg: &Config, f: &Facts, e: &Evaluation) -> String {
         );
     }
     if f.battery.present {
+        let unit = if f.battery.capacity_unit.is_empty() {
+            "mWh"
+        } else {
+            &f.battery.capacity_unit
+        };
         let _ = writeln!(
             o,
-            "   バッテリー: 設計 {} mWh / 満充電 {} mWh / サイクル {} （取得元: {}）",
+            "   バッテリー: 設計 {} {unit} / 満充電 {} {unit} / サイクル {} （取得元: {}）",
             f.battery
                 .design_mwh
                 .map_or("-".into(), |v| format!("{v:.0}")),
@@ -169,7 +179,12 @@ pub fn render_console(cfg: &Config, f: &Facts, e: &Evaluation) -> String {
     if let Some(d) = f.last_patch_date {
         let _ = writeln!(
             o,
-            "   最終パッチ: {} ({})",
+            "   {}: {} ({})",
+            if mac {
+                "最終アップデート"
+            } else {
+                "最終パッチ"
+            },
             d,
             f.last_patch_kb.as_deref().unwrap_or("-")
         );
@@ -180,7 +195,9 @@ pub fn render_console(cfg: &Config, f: &Facts, e: &Evaluation) -> String {
     if let Some(d) = f.system_log_coverage_days {
         let _ = writeln!(o, "   システムログ保存期間: 約 {d:.0} 日分");
     }
-    let _ = writeln!(o, "   起動記録: {} 件", f.boot_times_sec.len());
+    if !mac {
+        let _ = writeln!(o, "   起動記録: {} 件", f.boot_times_sec.len());
+    }
 
     if !f.warnings.is_empty() {
         let _ = writeln!(o, "{thin}");
@@ -315,13 +332,19 @@ pub fn write_files(
         .collect::<Vec<_>>()
         .join(",");
 
-    // 既存ファイルと列構成が違う（設定を変えた）場合は別ファイルにする
+    // Mac は指標が違うので別ファイルにする。
+    // 既存ファイルと列構成が違う（設定を変えた）場合も別ファイルにする
+    let csv_base = if f.platform == "macos" {
+        "summary_mac"
+    } else {
+        "summary"
+    };
     let mut n = 0;
     let csv_path = loop {
         let p = if n == 0 {
-            dir.join("summary.csv")
+            dir.join(format!("{csv_base}.csv"))
         } else {
-            dir.join(format!("summary_{n}.csv"))
+            dir.join(format!("{csv_base}_{n}.csv"))
         };
         match std::fs::read(&p) {
             Err(_) => break p,
@@ -503,6 +526,37 @@ mod tests {
     }
 
     #[test]
+    fn mac_results_go_to_separate_csv() {
+        let dir = temp_dir("mac_csv");
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let win = Facts {
+            hostname: "WIN".into(),
+            platform: "windows".into(),
+            ..Default::default()
+        };
+        let mac = Facts {
+            hostname: "MAC".into(),
+            platform: "macos".into(),
+            os_caption: Some("macOS 15.7 (24G100)".into()),
+            ..Default::default()
+        };
+        let cfg = Config::default_embedded().for_platform("macos");
+        let e = evaluate(&cfg, &mac.to_values(&cfg.os_support, day));
+        let w = write_files(&dir, &cfg, "embedded", &mac, &e, day).unwrap();
+        assert_eq!(w.csv.file_name().unwrap(), "summary_mac.csv");
+        assert_eq!(csv_header(&cfg).len(), csv_row(&mac, &e).len());
+        let text = render_console(&cfg, &mac, &e);
+        assert!(text.contains("macOS 15.7 (24G100)"));
+        assert!(text.contains("カーネルパニック"));
+        assert!(!text.contains("BSOD"));
+        assert_eq!(
+            write_with(&dir, &win, day).csv.file_name().unwrap(),
+            "summary.csv"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn writes_files_and_appends() {
         let cfg = Config::default_embedded();
         let mut f = Facts::default();
@@ -570,6 +624,7 @@ mod sample {
             full_charge_mwh: Some(41500.0),
             cycle_count: Some(412.0),
             source: "WMI".into(),
+            ..Default::default()
         };
         for (k, n) in [
             ("disk_events", 0),
