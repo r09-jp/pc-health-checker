@@ -1,0 +1,25 @@
+name: ci
+
+# pull request のたびに Windows でテストを実行する。
+# 収集処理は Windows 専用コード（cfg(windows)）を含むため、本番と同じ Windows 上でビルド・テストする。
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+# 同じ PR で新しい実行が始まったら、古い実行は取り消す
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test
+        run: cargo test --locked
