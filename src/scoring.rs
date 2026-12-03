@@ -60,8 +60,16 @@ pub fn format_value(def: &MetricDef, v: Option<f64>) -> String {
             return l.clone();
         }
     }
-    let num = if v.fract() == 0.0 { format!("{}", v as i64) } else { format!("{v:.1}") };
-    if def.unit.is_empty() { num } else { format!("{num}{}", def.unit) }
+    let num = if v.fract() == 0.0 {
+        format!("{}", v as i64)
+    } else {
+        format!("{v:.1}")
+    };
+    if def.unit.is_empty() {
+        num
+    } else {
+        format!("{num}{}", def.unit)
+    }
 }
 
 pub fn evaluate(cfg: &Config, values: &BTreeMap<String, Option<f64>>) -> Evaluation {
@@ -69,7 +77,11 @@ pub fn evaluate(cfg: &Config, values: &BTreeMap<String, Option<f64>>) -> Evaluat
     let mut ko_reasons = Vec::new();
 
     for def in &cfg.metrics {
-        let value = values.get(&def.key).copied().flatten().filter(|v| v.is_finite());
+        let value = values
+            .get(&def.key)
+            .copied()
+            .flatten()
+            .filter(|v| v.is_finite());
         let score = value.map(|v| score_value(def, v));
         let ko = value.is_some_and(|v| is_ko(def, v));
         let display = format_value(def, value);
@@ -147,7 +159,13 @@ pub fn evaluate(cfg: &Config, values: &BTreeMap<String, Option<f64>>) -> Evaluat
         }
     };
 
-    Evaluation { total, rank, ko_reasons, categories, metrics }
+    Evaluation {
+        total,
+        rank,
+        ko_reasons,
+        categories,
+        metrics,
+    }
 }
 
 #[cfg(test)]
@@ -271,7 +289,10 @@ mod tests {
     fn display_uses_labels_and_units() {
         let c = cfg();
         assert_eq!(format_value(def(&c, "disk_health"), Some(0.0)), "Healthy");
-        assert_eq!(format_value(def(&c, "os_supported"), Some(0.0)), "サポート終了");
+        assert_eq!(
+            format_value(def(&c, "os_supported"), Some(0.0)),
+            "サポート終了"
+        );
         assert_eq!(format_value(def(&c, "memory_gb"), Some(15.8)), "15.8GB");
         assert_eq!(format_value(def(&c, "bsod"), Some(2.0)), "2件");
         assert_eq!(format_value(def(&c, "bsod"), None), "取得不可");

@@ -81,7 +81,8 @@ fn one() -> f64 {
 
 impl Config {
     pub fn from_str(s: &str) -> Result<Self, String> {
-        let cfg: Config = toml::from_str(s).map_err(|e| format!("設定ファイルの形式が不正です: {e}"))?;
+        let cfg: Config =
+            toml::from_str(s).map_err(|e| format!("設定ファイルの形式が不正です: {e}"))?;
         cfg.validate()?;
         Ok(cfg)
     }
@@ -123,8 +124,16 @@ impl Config {
                     return Err(format!(
                         "指標 {} の bands は direction={} なので {} だけを指定してください",
                         m.key,
-                        if m.direction == Direction::Lower { "lower" } else { "higher" },
-                        if m.direction == Direction::Lower { "below" } else { "at_least" }
+                        if m.direction == Direction::Lower {
+                            "lower"
+                        } else {
+                            "higher"
+                        },
+                        if m.direction == Direction::Lower {
+                            "below"
+                        } else {
+                            "at_least"
+                        }
                     ));
                 }
             }
@@ -156,7 +165,11 @@ mod tests {
 
     #[test]
     fn rejects_wrong_band_kind() {
-        let s = DEFAULT_CONFIG.replacen("{ below = 20, score = 100 }", "{ at_least = 20, score = 100 }", 1);
+        let s = DEFAULT_CONFIG.replacen(
+            "{ below = 20, score = 100 }",
+            "{ at_least = 20, score = 100 }",
+            1,
+        );
         assert!(Config::from_str(&s).is_err());
     }
 }

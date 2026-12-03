@@ -1,0 +1,6 @@
+# git blame で飛ばすコミットの一覧。整形だけのコミットなど、行の中身を変えていないものを並べる。
+# ローカルでは次の設定で有効になる: git config blame.ignoreRevsFile .git-blame-ignore-revs
+# GitHub の blame 画面は、このファイルを自動で読む。
+
+# cargo fmt でコード全体を整形する (#13)
+de1c23de86a58511d424e2c86d424416ca914f21

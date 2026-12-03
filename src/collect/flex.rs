@@ -1,8 +1,8 @@
 //! WMI の値は数値型が環境によって整数・文字列（uint64）などで返るため、
 //! どの形で来ても f64 として受け取るためのデシリアライザ
 
-use serde::de::{self, Deserializer, SeqAccess, Visitor};
 use serde::Deserialize;
+use serde::de::{self, Deserializer, SeqAccess, Visitor};
 use std::fmt;
 
 struct NumVisitor;
@@ -63,5 +63,8 @@ impl<'de> Deserialize<'de> for FlexNum {
 /// 数値配列（null 可）
 pub fn num_vec<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<f64>, D::Error> {
     let v: Option<Vec<FlexNum>> = Option::deserialize(d)?;
-    Ok(v.unwrap_or_default().into_iter().filter_map(|x| x.0).collect())
+    Ok(v.unwrap_or_default()
+        .into_iter()
+        .filter_map(|x| x.0)
+        .collect())
 }
