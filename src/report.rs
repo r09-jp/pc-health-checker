@@ -561,6 +561,7 @@ mod sample {
             full_charge_mwh: Some(41500.0),
             cycle_count: Some(412.0),
             source: "WMI".into(),
+            ..Default::default()
         };
         for (k, n) in [
             ("disk_events", 0),
