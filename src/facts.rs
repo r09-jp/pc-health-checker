@@ -322,6 +322,7 @@ fn max_opt(it: impl Iterator<Item = Option<f64>>) -> Option<f64> {
 
 /// Win32_QuickFixEngineering.InstalledOn の文字列を日付に変換する
 /// 形式は環境により "11/12/2026" "2026/11/12" "20261112" や 16 進の FILETIME がある
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn parse_installed_on(s: &str) -> Option<NaiveDate> {
     let s = s.trim();
     if s.is_empty() {

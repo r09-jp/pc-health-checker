@@ -1,5 +1,7 @@
 //! イベントログの集計（wevtapi）
 
+#![cfg_attr(not(windows), allow(dead_code))]
+
 #[cfg(windows)]
 use std::ffi::c_void;
 #[cfg(windows)]
