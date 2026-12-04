@@ -3,10 +3,11 @@
 pub mod events;
 #[cfg(windows)]
 pub mod flex;
+pub mod macos;
 #[cfg(windows)]
 pub mod wmi_data;
 
-use crate::config::Config;
+use crate::config::{Config, Os};
 use crate::facts::Facts;
 
 #[cfg(windows)]
@@ -72,7 +73,6 @@ pub fn collect(cfg: &Config) -> Facts {
     f
 }
 
-#[cfg(windows)]
 fn step(name: &str, run: impl FnOnce()) {
     eprint!("  {name} を収集中...");
     let t = std::time::Instant::now();
@@ -80,12 +80,53 @@ fn step(name: &str, run: impl FnOnce()) {
     eprintln!(" 完了 ({:.1} 秒)", t.elapsed().as_secs_f64());
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn collect(cfg: &Config) -> Facts {
+    let mut f = base_facts(cfg);
+    f.is_admin = macos::is_root();
+
+    step("端末・ディスク・バッテリー", || {
+        macos::collect_hardware(&mut f)
+    });
+    step("OS・メモリ・空き容量", || {
+        macos::collect_os(&mut f);
+        macos::collect_memory(&mut f);
+        macos::collect_system_drive(&mut f);
+    });
+    step("アップデート履歴", || macos::collect_patch(&mut f));
+    step("診断レポート", || {
+        macos::collect_reports(&mut f, cfg.period_days)
+    });
+
+    f
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn collect(cfg: &Config) -> Facts {
     let mut f = base_facts(cfg);
     f.warnings
-        .push("このツールは Windows 専用です。値は収集されていません".into());
+        .push("このツールは Windows と macOS に対応しています。値は収集されていません".into());
     f
+}
+
+#[cfg(target_os = "macos")]
+fn hostname() -> String {
+    macos::hostname()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn hostname() -> String {
+    std::env::var("COMPUTERNAME").unwrap_or_else(|_| "unknown".into())
+}
+
+#[cfg(target_os = "macos")]
+fn system_drive() -> String {
+    "/".into()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn system_drive() -> String {
+    std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into())
 }
 
 fn base_facts(cfg: &Config) -> Facts {
@@ -94,8 +135,9 @@ fn base_facts(cfg: &Config) -> Facts {
             .format("%Y-%m-%dT%H:%M:%S%:z")
             .to_string(),
         tool_version: env!("CARGO_PKG_VERSION").to_string(),
-        hostname: std::env::var("COMPUTERNAME").unwrap_or_else(|_| "unknown".into()),
-        system_drive: std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into()),
+        os: Os::CURRENT,
+        hostname: hostname(),
+        system_drive: system_drive(),
         period_days: cfg.period_days,
         ..Default::default()
     }
