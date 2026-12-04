@@ -1,8 +1,8 @@
 //! 結果の表示とファイル出力
 
-use crate::config::Config;
+use crate::config::{CATEGORIES, Config, Grade};
 use crate::facts::Facts;
-use crate::scoring::Evaluation;
+use crate::scoring::{Evaluation, grade_str};
 use serde::Serialize;
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -38,8 +38,15 @@ fn pad(s: &str, width: usize) -> String {
     }
 }
 
-fn fmt_score(s: Option<f64>) -> String {
-    s.map_or("-".to_string(), |v| format!("{v:.1}"))
+/// 総合ランクの意味
+fn rank_meaning(g: Option<Grade>) -> &'static str {
+    match g {
+        Some(Grade::A) => "良好",
+        Some(Grade::B) => "軽い注意点あり",
+        Some(Grade::C) => "劣化",
+        Some(Grade::D) => "貸出不可",
+        None => "判定できません",
+    }
 }
 
 pub fn render_console(cfg: &Config, f: &Facts, e: &Evaluation) -> String {
@@ -85,46 +92,36 @@ pub fn render_console(cfg: &Config, f: &Facts, e: &Evaluation) -> String {
         f.period_days
     );
     let _ = writeln!(o, "{thin}");
-    let _ = writeln!(o, " 総合評価 : {}  ({} 点)", e.rank, fmt_score(e.total));
+    let _ = writeln!(
+        o,
+        " 総合評価 : {}  （{}）",
+        grade_str(e.rank),
+        rank_meaning(e.rank)
+    );
+    for r in &e.reasons {
+        let _ = writeln!(o, "   理由: {r}");
+    }
     for c in &e.categories {
-        let w = cfg.weights.get(&c.key).copied().unwrap_or(0.0);
         let _ = writeln!(
             o,
-            "   {} {:>5} 点   (重み {}, 取得 {}/{} 項目)",
+            "   {} {}   (取得 {}/{} 項目)",
             pad(&c.label, 10),
-            fmt_score(c.score),
-            w,
+            grade_str(c.grade),
             c.available,
             c.total
         );
-    }
-    if e.ko_reasons.is_empty() {
-        let _ = writeln!(o, " KO 該当 : なし");
-    } else {
-        let _ = writeln!(o, " KO 該当 : あり（総合評価を D にしています）");
-        for r in &e.ko_reasons {
-            let _ = writeln!(o, "   X {r}");
-        }
     }
 
     for c in &e.categories {
         let _ = writeln!(o, "{thin}");
         let _ = writeln!(o, " [{}]", c.label);
         for m in e.metrics.iter().filter(|m| m.category == c.key) {
-            let mark = match m.score {
-                None => " ",
-                Some(s) if s >= 100.0 => " ",
-                Some(s) if s > 40.0 => "*",
-                _ => "!",
-            };
-            let mark = if m.ko { "X" } else { mark };
             let _ = writeln!(
                 o,
-                " {}{} {} {}",
-                pad(mark, 2),
+                "  {} {} {}",
+                grade_str(m.grade),
                 pad(&m.label, 32),
-                pad(&m.display, 14),
-                m.score.map_or("-".to_string(), |s| format!("{s:>3.0}"))
+                m.display
             );
         }
     }
@@ -192,7 +189,12 @@ pub fn render_console(cfg: &Config, f: &Facts, e: &Evaluation) -> String {
     let _ = writeln!(o, "{line}");
     let _ = writeln!(
         o,
-        " 記号: *=減点あり  !=40点以下  X=KO  （各指標は 100 点満点）"
+        " ランク: A=良好  B=軽い注意点  C=劣化  D=貸出不可  -=取得不可"
+    );
+    let _ = writeln!(
+        o,
+        "         総合はいちばん悪い指標のランク（B が {} 件以上なら C）",
+        cfg.rank.b_count_for_c
     );
     o
 }
@@ -222,27 +224,17 @@ fn csv_header(cfg: &Config) -> Vec<String> {
         "OS",
         "ビルド",
         "総合ランク",
-        "総合スコア",
-        "KO理由",
+        "ランクの理由",
     ]
     .iter()
     .map(|s| s.to_string())
     .collect();
-    for cat in ["health", "comfort", "maintenance"] {
-        if cfg.weights.contains_key(cat) {
-            h.push(Config::category_label(cat).to_string());
-        }
-    }
-    for cat in cfg
-        .weights
-        .keys()
-        .filter(|k| !["health", "comfort", "maintenance"].contains(&k.as_str()))
-    {
-        h.push(cat.clone());
+    for (_, label) in CATEGORIES {
+        h.push(label.to_string());
     }
     for m in &cfg.metrics {
         h.push(m.label.clone());
-        h.push(format!("{}_点", m.label));
+        h.push(format!("{}_ランク", m.label));
     }
     h.push("注意".into());
     h
@@ -259,16 +251,15 @@ fn csv_row(f: &Facts, e: &Evaluation) -> Vec<String> {
         f.serial.clone().unwrap_or_default(),
         f.os_caption.clone().unwrap_or_default(),
         f.os_build.map(|b| b.to_string()).unwrap_or_default(),
-        e.rank.clone(),
-        num(e.total),
-        e.ko_reasons.join(" / "),
+        grade_str(e.rank).to_string(),
+        e.reasons.join(" / "),
     ];
     for c in &e.categories {
-        r.push(num(c.score));
+        r.push(grade_str(c.grade).to_string());
     }
     for m in &e.metrics {
         r.push(num(m.value));
-        r.push(num(m.score));
+        r.push(grade_str(m.grade).to_string());
     }
     r.push(f.warnings.join(" / "));
     r

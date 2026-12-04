@@ -1,6 +1,6 @@
 //! 採点ロジック（OS に依存しない部分）
 
-use crate::config::{Config, Direction, MetricDef};
+use crate::config::{CATEGORIES, Config, Direction, Grade, MetricDef};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -11,44 +11,53 @@ pub struct MetricResult {
     pub category: String,
     pub value: Option<f64>,
     pub display: String,
-    pub score: Option<f64>,
-    pub ko: bool,
+    /// 取得できなかった指標は None
+    pub grade: Option<Grade>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct CategoryResult {
     pub key: String,
     pub label: String,
-    pub score: Option<f64>,
+    /// 軸の中でいちばん悪いランク（1 つも取得できなければ None）
+    pub grade: Option<Grade>,
     pub available: usize,
     pub total: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Evaluation {
-    pub total: Option<f64>,
-    pub rank: String,
-    pub ko_reasons: Vec<String>,
+    /// 総合ランク（1 つも取得できなければ None）
+    pub rank: Option<Grade>,
+    /// 総合ランクを決めた理由（A のときは空）
+    pub reasons: Vec<String>,
     pub categories: Vec<CategoryResult>,
     pub metrics: Vec<MetricResult>,
 }
 
-/// 1 指標の点数を求める
-pub fn score_value(def: &MetricDef, v: f64) -> f64 {
+/// 1 指標のランクを求める
+pub fn grade_value(def: &MetricDef, v: f64) -> Grade {
     for b in &def.bands {
         let hit = match def.direction {
             Direction::Lower => b.below.is_some_and(|t| v < t),
             Direction::Higher => b.at_least.is_some_and(|t| v >= t),
         };
         if hit {
-            return b.score;
+            return b.grade;
         }
     }
-    def.else_score
+    def.else_grade
 }
 
-pub fn is_ko(def: &MetricDef, v: f64) -> bool {
-    def.ko_at_least.is_some_and(|t| v >= t) || def.ko_below.is_some_and(|t| v < t)
+/// ランクの表示用文字列（取得不可は "-"）
+pub fn grade_str(g: Option<Grade>) -> &'static str {
+    match g {
+        Some(Grade::A) => "A",
+        Some(Grade::B) => "B",
+        Some(Grade::C) => "C",
+        Some(Grade::D) => "D",
+        None => "-",
+    }
 }
 
 pub fn format_value(def: &MetricDef, v: Option<f64>) -> String {
@@ -73,104 +82,82 @@ pub fn format_value(def: &MetricDef, v: Option<f64>) -> String {
 }
 
 pub fn evaluate(cfg: &Config, values: &BTreeMap<String, Option<f64>>) -> Evaluation {
-    let mut metrics = Vec::new();
-    let mut ko_reasons = Vec::new();
-
-    for def in &cfg.metrics {
-        let value = values
-            .get(&def.key)
-            .copied()
-            .flatten()
-            .filter(|v| v.is_finite());
-        let score = value.map(|v| score_value(def, v));
-        let ko = value.is_some_and(|v| is_ko(def, v));
-        let display = format_value(def, value);
-        if ko {
-            ko_reasons.push(format!("{}: {}", def.label, display));
-        }
-        metrics.push(MetricResult {
-            key: def.key.clone(),
-            label: def.label.clone(),
-            category: def.category.clone(),
-            value,
-            display,
-            score,
-            ko,
-        });
-    }
-
-    // カテゴリごとの加重平均（取得できた指標だけで計算）
-    let mut categories = Vec::new();
-    for cat in cfg.weights.keys() {
-        let mut wsum = 0.0;
-        let mut ssum = 0.0;
-        let mut available = 0;
-        let mut total = 0;
-        for (def, m) in cfg.metrics.iter().zip(&metrics) {
-            if &def.category != cat {
-                continue;
+    let metrics: Vec<MetricResult> = cfg
+        .metrics
+        .iter()
+        .map(|def| {
+            let value = values
+                .get(&def.key)
+                .copied()
+                .flatten()
+                .filter(|v| v.is_finite());
+            MetricResult {
+                key: def.key.clone(),
+                label: def.label.clone(),
+                category: def.category.clone(),
+                value,
+                display: format_value(def, value),
+                grade: value.map(|v| grade_value(def, v)),
             }
-            total += 1;
-            if let Some(s) = m.score {
-                available += 1;
-                wsum += def.weight;
-                ssum += def.weight * s;
+        })
+        .collect();
+
+    let categories = CATEGORIES
+        .iter()
+        .map(|(key, label)| {
+            let in_cat: Vec<&MetricResult> =
+                metrics.iter().filter(|m| m.category == *key).collect();
+            CategoryResult {
+                key: key.to_string(),
+                label: label.to_string(),
+                grade: in_cat.iter().filter_map(|m| m.grade).max(),
+                available: in_cat.iter().filter(|m| m.grade.is_some()).count(),
+                total: in_cat.len(),
             }
-        }
-        let score = (wsum > 0.0).then(|| ssum / wsum);
-        categories.push(CategoryResult {
-            key: cat.clone(),
-            label: Config::category_label(cat).to_string(),
-            score,
-            available,
-            total,
-        });
-    }
-    // 表示順を 健全性 → 快適性 → 保守状態 に固定（それ以外は後ろ）
-    let order = |k: &str| match k {
-        "health" => 0,
-        "comfort" => 1,
-        "maintenance" => 2,
-        _ => 3,
-    };
-    categories.sort_by_key(|c| order(&c.key));
+        })
+        .collect();
 
-    // 総合スコア（スコアが出たカテゴリだけで重みを配分し直す）
-    let mut wsum = 0.0;
-    let mut ssum = 0.0;
-    for c in &categories {
-        if let Some(s) = c.score {
-            let w = cfg.weights[&c.key];
-            wsum += w;
-            ssum += w * s;
-        }
-    }
-    let total = (wsum > 0.0).then(|| ssum / wsum);
-
-    let rank = if !ko_reasons.is_empty() {
-        "D".to_string()
-    } else {
-        match total {
-            None => "-".to_string(),
-            Some(t) if t >= cfg.rank.a => "A".to_string(),
-            Some(t) if t >= cfg.rank.b => "B".to_string(),
-            Some(t) if t >= cfg.rank.c => "C".to_string(),
-            Some(_) => "D".to_string(),
-        }
-    };
-
+    let (rank, reasons) = overall(cfg, &metrics);
     Evaluation {
-        total,
         rank,
-        ko_reasons,
+        reasons,
         categories,
         metrics,
     }
 }
 
+/// 総合ランクと、その理由を求める
+fn overall(cfg: &Config, metrics: &[MetricResult]) -> (Option<Grade>, Vec<String>) {
+    let Some(worst) = metrics.iter().filter_map(|m| m.grade).max() else {
+        return (None, Vec::new());
+    };
+    let with = |g: Grade| {
+        metrics
+            .iter()
+            .filter(move |m| m.grade == Some(g))
+            .map(|m| format!("{}: {}", m.label, m.display))
+    };
+    let b_count = with(Grade::B).count();
+    if worst == Grade::B && b_count >= cfg.rank.b_count_for_c {
+        let list: Vec<String> = with(Grade::B).collect();
+        return (
+            Some(Grade::C),
+            vec![format!(
+                "B の指標が {b_count} 件あります（{}）",
+                list.join(" / ")
+            )],
+        );
+    }
+    if worst == Grade::A {
+        return (Some(Grade::A), Vec::new());
+    }
+    (Some(worst), with(worst).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use Grade::{A, B, C, D};
 
     fn cfg() -> Config {
         Config::default_embedded()
@@ -178,55 +165,6 @@ mod tests {
 
     fn def<'a>(c: &'a Config, key: &str) -> &'a MetricDef {
         c.metrics.iter().find(|m| m.key == key).unwrap()
-    }
-
-    #[test]
-    fn lower_bands_follow_table() {
-        let c = cfg();
-        let d = def(&c, "disk_wear");
-        assert_eq!(score_value(d, 0.0), 100.0);
-        assert_eq!(score_value(d, 19.0), 100.0);
-        assert_eq!(score_value(d, 20.0), 70.0);
-        assert_eq!(score_value(d, 49.0), 70.0);
-        assert_eq!(score_value(d, 50.0), 40.0);
-        assert_eq!(score_value(d, 79.0), 40.0);
-        assert_eq!(score_value(d, 80.0), 0.0);
-
-        let u = def(&c, "unexpected_shutdown");
-        assert_eq!(score_value(u, 0.0), 100.0);
-        assert_eq!(score_value(u, 1.0), 70.0);
-        assert_eq!(score_value(u, 3.0), 40.0);
-        assert_eq!(score_value(u, 4.0), 0.0);
-
-        let p = def(&c, "days_since_patch");
-        assert_eq!(score_value(p, 30.0), 100.0);
-        assert_eq!(score_value(p, 31.0), 70.0);
-        assert_eq!(score_value(p, 90.0), 40.0);
-        assert_eq!(score_value(p, 91.0), 0.0);
-    }
-
-    #[test]
-    fn higher_bands_follow_table() {
-        let c = cfg();
-        let m = def(&c, "memory_gb");
-        assert_eq!(score_value(m, 32.0), 100.0);
-        assert_eq!(score_value(m, 16.0), 100.0);
-        assert_eq!(score_value(m, 8.0), 40.0);
-        assert_eq!(score_value(m, 4.0), 0.0);
-        let s = def(&c, "stability_index");
-        assert_eq!(score_value(s, 10.0), 100.0);
-        assert_eq!(score_value(s, 7.9), 70.0);
-        assert_eq!(score_value(s, 3.9), 0.0);
-    }
-
-    #[test]
-    fn ko_rules() {
-        let c = cfg();
-        assert!(is_ko(def(&c, "battery_health"), 49.9));
-        assert!(!is_ko(def(&c, "battery_health"), 50.0));
-        assert!(is_ko(def(&c, "whea_fatal"), 1.0));
-        assert!(is_ko(def(&c, "disk_health"), 2.0));
-        assert!(!is_ko(def(&c, "disk_health"), 1.0));
     }
 
     fn perfect(c: &Config) -> BTreeMap<String, Option<f64>> {
@@ -241,48 +179,172 @@ mod tests {
         v
     }
 
-    #[test]
-    fn perfect_machine_is_a() {
+    fn eval_with(changes: &[(&str, Option<f64>)]) -> Evaluation {
         let c = cfg();
-        let e = evaluate(&c, &perfect(&c));
-        assert_eq!(e.total, Some(100.0));
-        assert_eq!(e.rank, "A");
+        let mut v = perfect(&c);
+        for (k, x) in changes {
+            assert!(v.contains_key(*k), "unknown metric {k}");
+            v.insert(k.to_string(), *x);
+        }
+        evaluate(&c, &v)
     }
 
     #[test]
-    fn ko_forces_d() {
+    fn lower_bands_follow_table() {
         let c = cfg();
-        let mut v = perfect(&c);
-        v.insert("battery_health".into(), Some(45.0));
-        let e = evaluate(&c, &v);
-        assert_eq!(e.rank, "D");
-        assert_eq!(e.ko_reasons.len(), 1);
-        assert!(e.total.unwrap() > 90.0);
+        let d = def(&c, "disk_wear");
+        assert_eq!(grade_value(d, 19.0), A);
+        assert_eq!(grade_value(d, 20.0), B);
+        assert_eq!(grade_value(d, 50.0), C);
+        assert_eq!(grade_value(d, 80.0), D);
+
+        let u = def(&c, "unexpected_shutdown");
+        assert_eq!(grade_value(u, 0.0), A);
+        assert_eq!(grade_value(u, 1.0), B);
+        assert_eq!(grade_value(u, 3.0), C);
+        assert_eq!(grade_value(u, 4.0), D);
+
+        // 直せる項目・古いだけの項目は C 止まり
+        let p = def(&c, "days_since_patch");
+        assert_eq!(grade_value(p, 30.0), A);
+        assert_eq!(grade_value(p, 31.0), B);
+        assert_eq!(grade_value(p, 61.0), C);
+        assert_eq!(grade_value(p, 365.0), C);
+        assert_eq!(grade_value(def(&c, "power_on_hours"), 50000.0), C);
+        assert_eq!(grade_value(def(&c, "wu_failures"), 50.0), C);
     }
 
     #[test]
-    fn missing_metrics_are_reweighted() {
+    fn higher_bands_follow_table() {
         let c = cfg();
-        let mut v = perfect(&c);
+        let m = def(&c, "memory_gb");
+        assert_eq!(grade_value(m, 16.0), A);
+        assert_eq!(grade_value(m, 8.0), C);
+        assert_eq!(grade_value(m, 4.0), C);
+        let s = def(&c, "stability_index");
+        assert_eq!(grade_value(s, 8.0), A);
+        assert_eq!(grade_value(s, 7.9), B);
+        assert_eq!(grade_value(s, 3.9), D);
+        assert_eq!(grade_value(def(&c, "system_free_pct"), 1.0), C);
+    }
+
+    #[test]
+    fn former_ko_rules_are_d() {
+        let c = cfg();
+        // 旧 KO の境界（バッテリー 50% 未満）を保つ
+        assert_eq!(grade_value(def(&c, "battery_health"), 50.0), C);
+        assert_eq!(grade_value(def(&c, "battery_health"), 49.9), D);
+        assert_eq!(grade_value(def(&c, "whea_fatal"), 1.0), D);
+        assert_eq!(grade_value(def(&c, "disk_health"), 1.0), C);
+        assert_eq!(grade_value(def(&c, "disk_health"), 2.0), D);
+    }
+
+    #[test]
+    fn perfect_machine_is_a_without_reasons() {
+        let e = eval_with(&[]);
+        assert_eq!(e.rank, Some(A));
+        assert!(e.reasons.is_empty());
+    }
+
+    #[test]
+    fn one_bad_metric_is_not_diluted() {
+        // 旧方式では平均で薄まり A になっていた
+        let e = eval_with(&[("disk_wear", Some(55.0))]);
+        assert_eq!(e.rank, Some(C));
+        assert_eq!(e.reasons, vec!["SSD摩耗度: 55%"]);
+    }
+
+    #[test]
+    fn os_end_of_support_is_d() {
+        // #8: OS サポート終了は貸出不可
+        let e = eval_with(&[("os_supported", Some(0.0))]);
+        assert_eq!(e.rank, Some(D));
+        assert_eq!(e.reasons, vec!["OSサポート状況: サポート終了"]);
+    }
+
+    #[test]
+    fn many_b_metrics_become_c() {
+        let two = eval_with(&[("disk_wear", Some(30.0)), ("battery_health", Some(72.0))]);
+        assert_eq!(two.rank, Some(B));
+        assert_eq!(two.reasons.len(), 2);
+
+        let three = eval_with(&[
+            ("disk_wear", Some(30.0)),
+            ("battery_health", Some(72.0)),
+            ("bsod", Some(1.0)),
+        ]);
+        assert_eq!(three.rank, Some(C));
+        assert_eq!(three.reasons.len(), 1);
+        assert!(three.reasons[0].starts_with("B の指標が 3 件"));
+        assert!(three.reasons[0].contains("BSOD(1001): 1件"));
+    }
+
+    #[test]
+    fn worse_grade_wins_over_b_count() {
+        let e = eval_with(&[
+            ("disk_wear", Some(30.0)),
+            ("battery_health", Some(72.0)),
+            ("bsod", Some(1.0)),
+            ("whea_fatal", Some(1.0)),
+        ]);
+        assert_eq!(e.rank, Some(D));
+        assert_eq!(e.reasons, vec!["WHEA致命的エラー(18): 1件"]);
+    }
+
+    #[test]
+    fn issue_1_examples() {
+        // ① メモリ 8GB・通電 2.5 万時間・SSD 摩耗 30%・バッテリー 72%
+        let one = [
+            ("memory_gb", Some(8.0)),
+            ("power_on_hours", Some(25000.0)),
+            ("disk_wear", Some(30.0)),
+            ("battery_health", Some(72.0)),
+        ];
+        let e1 = eval_with(&one);
+        assert_eq!(e1.rank, Some(C));
+        assert_eq!(
+            e1.reasons,
+            vec!["メモリ容量: 8GB", "使用時間(ディスク通電): 25000時間"]
+        );
+
+        // ② ①＋OS サポート終了・パッチ 91 日以上未適用
+        let mut two = one.to_vec();
+        two.push(("os_supported", Some(0.0)));
+        two.push(("days_since_patch", Some(91.0)));
+        assert_eq!(eval_with(&two).rank, Some(D));
+    }
+
+    #[test]
+    fn missing_metrics_are_skipped() {
         // デスクトップ（バッテリーなし）
-        v.insert("battery_health".into(), None);
-        let e = evaluate(&c, &v);
-        assert_eq!(e.total, Some(100.0));
+        let e = eval_with(&[("battery_health", None)]);
+        assert_eq!(e.rank, Some(A));
         let h = e.categories.iter().find(|c| c.key == "health").unwrap();
         assert_eq!(h.available, h.total - 1);
+
+        let c = cfg();
+        let none: BTreeMap<String, Option<f64>> =
+            c.metrics.iter().map(|m| (m.key.clone(), None)).collect();
+        let e = evaluate(&c, &none);
+        assert_eq!(e.rank, None);
+        assert_eq!(grade_str(e.rank), "-");
+        assert!(e.categories.iter().all(|c| c.grade.is_none()));
     }
 
     #[test]
-    fn category_weighting() {
-        let c = cfg();
-        let mut v = perfect(&c);
-        // 保守状態を全部 0 点にする → 総合は 90
-        v.insert("days_since_patch".into(), Some(365.0));
-        v.insert("wu_failures".into(), Some(50.0));
-        v.insert("os_supported".into(), Some(0.0));
-        let e = evaluate(&c, &v);
-        assert!((e.total.unwrap() - 90.0).abs() < 1e-9);
-        assert_eq!(e.rank, "A");
+    fn category_grade_is_worst_in_category() {
+        let e = eval_with(&[("days_since_patch", Some(45.0)), ("memory_gb", Some(8.0))]);
+        let g = |k: &str| e.categories.iter().find(|c| c.key == k).unwrap().grade;
+        assert_eq!(g("health"), Some(A));
+        assert_eq!(g("comfort"), Some(C));
+        assert_eq!(g("maintenance"), Some(B));
+        assert_eq!(
+            e.categories
+                .iter()
+                .map(|c| c.key.as_str())
+                .collect::<Vec<_>>(),
+            vec!["health", "comfort", "maintenance"]
+        );
     }
 
     #[test]

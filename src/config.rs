@@ -1,6 +1,6 @@
 //! 評価設定（TOML）の読み込みと検証
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -10,7 +10,6 @@ pub const DEFAULT_CONFIG: &str = include_str!("../config/pc_health.toml");
 #[derive(Debug, Clone, Deserialize)]
 pub struct Config {
     pub period_days: u32,
-    pub weights: BTreeMap<String, f64>,
     pub rank: RankConfig,
     pub os_support: OsSupportConfig,
     pub metrics: Vec<MetricDef>,
@@ -18,10 +17,27 @@ pub struct Config {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct RankConfig {
-    pub a: f64,
-    pub b: f64,
-    pub c: f64,
+    /// B の指標がこの数以上あれば、総合ランクを C にする
+    pub b_count_for_c: usize,
 }
+
+/// ランク。A が最も良く、D が最も悪い（D は貸出不可）
+///
+/// 並び順は A < B < C < D なので、`max` が「いちばん悪いランク」になる
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Grade {
+    A,
+    B,
+    C,
+    D,
+}
+
+/// 軸（カテゴリ）のキーと表示名。表示はこの順に並べる
+pub const CATEGORIES: [(&str, &str); 3] = [
+    ("health", "健全性"),
+    ("comfort", "快適性"),
+    ("maintenance", "保守状態"),
+];
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct OsSupportConfig {
@@ -53,7 +69,7 @@ pub enum Direction {
 pub struct Band {
     pub below: Option<f64>,
     pub at_least: Option<f64>,
-    pub score: f64,
+    pub grade: Grade,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -63,20 +79,11 @@ pub struct MetricDef {
     #[serde(default)]
     pub unit: String,
     pub category: String,
-    #[serde(default = "one")]
-    pub weight: f64,
     pub direction: Direction,
     pub bands: Vec<Band>,
-    #[serde(default)]
-    pub else_score: f64,
-    pub ko_at_least: Option<f64>,
-    pub ko_below: Option<f64>,
+    pub else_grade: Grade,
     #[serde(default)]
     pub value_labels: BTreeMap<String, String>,
-}
-
-fn one() -> f64 {
-    1.0
 }
 
 impl Config {
@@ -106,14 +113,11 @@ impl Config {
             if !seen.insert(m.key.as_str()) {
                 return Err(format!("指標 {} が重複しています", m.key));
             }
-            if !self.weights.contains_key(&m.category) {
+            if !CATEGORIES.iter().any(|(k, _)| *k == m.category) {
                 return Err(format!(
-                    "指標 {} のカテゴリ {} が [weights] にありません",
+                    "指標 {} のカテゴリ {} は使えません（health / comfort / maintenance のどれかにしてください）",
                     m.key, m.category
                 ));
-            }
-            if m.weight < 0.0 {
-                return Err(format!("指標 {} の weight が負の値です", m.key));
             }
             for b in &m.bands {
                 let ok = match m.direction {
@@ -140,15 +144,6 @@ impl Config {
         }
         Ok(())
     }
-
-    pub fn category_label(cat: &str) -> &str {
-        match cat {
-            "health" => "健全性",
-            "comfort" => "快適性",
-            "maintenance" => "保守状態",
-            other => other,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -159,17 +154,29 @@ mod tests {
     fn embedded_config_is_valid() {
         let c = Config::default_embedded();
         assert_eq!(c.period_days, 30);
-        assert_eq!(c.weights["health"], 60.0);
+        assert_eq!(c.rank.b_count_for_c, 3);
         assert_eq!(c.metrics.len(), 21);
     }
 
     #[test]
     fn rejects_wrong_band_kind() {
         let s = DEFAULT_CONFIG.replacen(
-            "{ below = 20, score = 100 }",
-            "{ at_least = 20, score = 100 }",
+            "{ below = 20, grade = \"A\" }",
+            "{ at_least = 20, grade = \"A\" }",
             1,
         );
+        assert!(Config::from_str(&s).is_err());
+    }
+
+    #[test]
+    fn rejects_unknown_category() {
+        let s = DEFAULT_CONFIG.replacen("category = \"health\"", "category = \"other\"", 1);
+        assert!(Config::from_str(&s).is_err());
+    }
+
+    #[test]
+    fn rejects_old_score_format() {
+        let s = DEFAULT_CONFIG.replacen("grade = \"A\" }", "score = 100 }", 1);
         assert!(Config::from_str(&s).is_err());
     }
 }

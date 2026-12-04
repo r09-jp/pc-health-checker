@@ -2,27 +2,20 @@
 #  pc-health 評価設定
 #  この内容は exe に埋め込まれています。
 #  exe と同じフォルダに pc_health.toml を置くと、そちらが優先されます。
-#  （しきい値や重みを変えても再ビルドは不要です）
+#  （しきい値やランクを変えても再ビルドは不要です）
 # =====================================================================
 
 # イベントログを集計する期間（日）
 period_days = 30
 
 # ---------------------------------------------------------------------
-# 軸（カテゴリ）ごとの重み（合計は 100 でなくても構いません）
-# ---------------------------------------------------------------------
-[weights]
-health = 60        # 健全性
-comfort = 30       # 快適性
-maintenance = 10   # 保守状態
-
-# ---------------------------------------------------------------------
-# ランクの下限点（総合スコア）。KO 該当時は点数に関係なく D
+# 総合ランクの決め方
+#   総合ランク = 取得できた指標のうち、いちばん悪いランク
+#   A: すべて良好 / B: 軽い注意点あり / C: 劣化 / D: 貸出不可
+#   さらに、B の指標がこの数以上あるときは、総合ランクを C にする
 # ---------------------------------------------------------------------
 [rank]
-a = 80
-b = 65
-c = 50
+b_count_for_c = 3
 
 # ---------------------------------------------------------------------
 # OS サポート判定
@@ -67,14 +60,12 @@ enterprise_end = "2029-03-13"
 
 # =====================================================================
 #  評価指標
-#   category  : health / comfort / maintenance
-#   weight    : 軸の中での重み
+#   category  : health（健全性）/ comfort（快適性）/ maintenance（保守状態）
 #   direction : lower = 値が小さいほど良い（bands は below＝未満）
 #               higher = 値が大きいほど良い（bands は at_least＝以上）
-#   bands     : 上から順に判定し、最初に当てはまった点数
-#   else_score: どれにも当てはまらないときの点数
-#   ko_at_least / ko_below : 該当したら総合ランクを D にする
-#   値が取得できなかった指標は採点から除外し、残りで重みを配分し直します
+#   bands     : 上から順に判定し、最初に当てはまったランク（A / B / C / D）
+#   else_grade: どれにも当てはまらないときのランク
+#   値が取得できなかった指標は判定から除外します
 # =====================================================================
 
 # ---------------- 健全性 ----------------
@@ -82,11 +73,9 @@ enterprise_end = "2029-03-13"
 key = "disk_health"
 label = "ディスク健康状態"
 category = "health"
-weight = 1.0
 direction = "lower"
-bands = [{ below = 1, score = 100 }, { below = 2, score = 40 }]
-else_score = 0
-ko_at_least = 2
+bands = [{ below = 1, grade = "A" }, { below = 2, grade = "C" }]
+else_grade = "D"
 value_labels = { "0" = "Healthy", "1" = "Warning", "2" = "Unhealthy" }
 
 [[metrics]]
@@ -94,101 +83,89 @@ key = "disk_wear"
 label = "SSD摩耗度"
 unit = "%"
 category = "health"
-weight = 1.0
 direction = "lower"
-bands = [{ below = 20, score = 100 }, { below = 50, score = 70 }, { below = 80, score = 40 }]
-else_score = 0
+bands = [{ below = 20, grade = "A" }, { below = 50, grade = "B" }, { below = 80, grade = "C" }]
+else_grade = "D"
 
 [[metrics]]
 key = "disk_uncorrected_errors"
 label = "ディスク訂正不能エラー"
 unit = "件"
 category = "health"
-weight = 1.0
 direction = "lower"
-bands = [{ below = 1, score = 100 }]
-else_score = 0
+bands = [{ below = 1, grade = "A" }]
+else_grade = "D"
 
 [[metrics]]
 key = "disk_events"
 label = "ディスク関連イベント(7/51/153)"
 unit = "件"
 category = "health"
-weight = 1.0
 direction = "lower"
-bands = [{ below = 1, score = 100 }, { below = 3, score = 70 }, { below = 10, score = 40 }]
-else_score = 0
+bands = [{ below = 1, grade = "A" }, { below = 3, grade = "B" }, { below = 10, grade = "C" }]
+else_grade = "D"
 
 [[metrics]]
 key = "bsod"
 label = "BSOD(1001)"
 unit = "件"
 category = "health"
-weight = 1.0
 direction = "lower"
-bands = [{ below = 1, score = 100 }, { below = 2, score = 70 }, { below = 3, score = 40 }]
-else_score = 0
+bands = [{ below = 1, grade = "A" }, { below = 2, grade = "B" }, { below = 3, grade = "C" }]
+else_grade = "D"
 
 [[metrics]]
 key = "unexpected_shutdown"
 label = "予期しない再起動(41)"
 unit = "件"
 category = "health"
-weight = 1.0
 direction = "lower"
-bands = [{ below = 1, score = 100 }, { below = 2, score = 70 }, { below = 4, score = 40 }]
-else_score = 0
+bands = [{ below = 1, grade = "A" }, { below = 2, grade = "B" }, { below = 4, grade = "C" }]
+else_grade = "D"
 
 [[metrics]]
 key = "whea_corrected"
 label = "WHEAエラー(17/19/47)"
 unit = "件"
 category = "health"
-weight = 1.0
 direction = "lower"
-bands = [{ below = 1, score = 100 }, { below = 5, score = 70 }, { below = 20, score = 40 }]
-else_score = 0
+bands = [{ below = 1, grade = "A" }, { below = 5, grade = "B" }, { below = 20, grade = "C" }]
+else_grade = "D"
 
 [[metrics]]
 key = "whea_fatal"
 label = "WHEA致命的エラー(18)"
 unit = "件"
 category = "health"
-weight = 1.0
 direction = "lower"
-bands = [{ below = 1, score = 100 }]
-else_score = 0
-ko_at_least = 1
+bands = [{ below = 1, grade = "A" }]
+else_grade = "D"
 
 [[metrics]]
 key = "ntfs_corruption"
 label = "NTFS破損(55/98)"
 unit = "件"
 category = "health"
-weight = 1.0
 direction = "lower"
-bands = [{ below = 1, score = 100 }, { below = 2, score = 40 }]
-else_score = 0
+bands = [{ below = 1, grade = "A" }, { below = 2, grade = "C" }]
+else_grade = "D"
 
 [[metrics]]
 key = "stability_index"
 label = "システム安定性指数"
 category = "health"
-weight = 1.0
 direction = "higher"
-bands = [{ at_least = 8, score = 100 }, { at_least = 6, score = 70 }, { at_least = 4, score = 40 }]
-else_score = 0
+bands = [{ at_least = 8, grade = "A" }, { at_least = 6, grade = "B" }, { at_least = 4, grade = "C" }]
+else_grade = "D"
 
 [[metrics]]
 key = "battery_health"
 label = "バッテリー劣化率(満充電/設計)"
 unit = "%"
 category = "health"
-weight = 1.0
 direction = "higher"
-bands = [{ at_least = 80, score = 100 }, { at_least = 70, score = 70 }, { at_least = 60, score = 40 }]
-else_score = 0
-ko_below = 50
+bands = [{ at_least = 80, grade = "A" }, { at_least = 70, grade = "B" }, { at_least = 50, grade = "C" }]
+else_grade = "D"
 
 # ---------------- 快適性 ----------------
 [[metrics]]
@@ -196,70 +173,63 @@ key = "memory_gb"
 label = "メモリ容量"
 unit = "GB"
 category = "comfort"
-weight = 1.0
 direction = "higher"
-bands = [{ at_least = 16, score = 100 }, { at_least = 8, score = 40 }]
-else_score = 0
+bands = [{ at_least = 16, grade = "A" }]
+else_grade = "C"
 
 [[metrics]]
 key = "memory_exhaustion"
 label = "メモリ不足イベント(2004)"
 unit = "件"
 category = "comfort"
-weight = 1.0
 direction = "lower"
-bands = [{ below = 1, score = 100 }, { below = 3, score = 70 }, { below = 10, score = 40 }]
-else_score = 0
+bands = [{ below = 1, grade = "A" }, { below = 3, grade = "B" }, { below = 10, grade = "C" }]
+else_grade = "D"
 
 [[metrics]]
 key = "cpu_throttle"
 label = "CPU速度制限イベント(37)"
 unit = "件"
 category = "comfort"
-weight = 1.0
 direction = "lower"
-bands = [{ below = 1, score = 100 }, { below = 10, score = 70 }, { below = 50, score = 40 }]
-else_score = 0
+bands = [{ below = 1, grade = "A" }, { below = 10, grade = "B" }, { below = 50, grade = "C" }]
+else_grade = "D"
 
 [[metrics]]
 key = "boot_time_sec"
 label = "起動時間(中央値)"
 unit = "秒"
 category = "comfort"
-weight = 1.0
 direction = "lower"
-bands = [{ below = 60, score = 100 }, { below = 120, score = 70 }, { below = 180, score = 40 }]
-else_score = 0
+bands = [{ below = 60, grade = "A" }, { below = 120, grade = "B" }, { below = 180, grade = "C" }]
+else_grade = "D"
 
 [[metrics]]
 key = "system_free_pct"
 label = "システムドライブ空き容量"
 unit = "%"
 category = "comfort"
-weight = 1.0
 direction = "higher"
-bands = [{ at_least = 20, score = 100 }, { at_least = 10, score = 70 }, { at_least = 5, score = 40 }]
-else_score = 0
+bands = [{ at_least = 20, grade = "A" }, { at_least = 10, grade = "B" }]
+else_grade = "C"
 
 [[metrics]]
 key = "gpu_recovery"
 label = "GPUドライバー回復(4101)"
 unit = "件"
 category = "comfort"
-weight = 1.0
 direction = "lower"
-bands = [{ below = 1, score = 100 }, { below = 3, score = 70 }, { below = 10, score = 40 }]
-else_score = 0
+bands = [{ below = 1, grade = "A" }, { below = 3, grade = "B" }, { below = 10, grade = "C" }]
+else_grade = "D"
 
 [[metrics]]
 key = "power_on_hours"
 label = "使用時間(ディスク通電)"
 unit = "時間"
 category = "comfort"
-weight = 1.0
 direction = "lower"
-bands = [{ below = 10000, score = 100 }, { below = 20000, score = 70 }, { below = 30000, score = 40 }]
-else_score = 0
+bands = [{ below = 10000, grade = "A" }, { below = 20000, grade = "B" }]
+else_grade = "C"
 
 # ---------------- 保守状態 ----------------
 [[metrics]]
@@ -267,27 +237,24 @@ key = "days_since_patch"
 label = "最終パッチ適用からの日数"
 unit = "日"
 category = "maintenance"
-weight = 1.0
 direction = "lower"
-bands = [{ below = 31, score = 100 }, { below = 61, score = 70 }, { below = 91, score = 40 }]
-else_score = 0
+bands = [{ below = 31, grade = "A" }, { below = 61, grade = "B" }]
+else_grade = "C"
 
 [[metrics]]
 key = "wu_failures"
 label = "Windows Update失敗(20)"
 unit = "件"
 category = "maintenance"
-weight = 1.0
 direction = "lower"
-bands = [{ below = 1, score = 100 }, { below = 3, score = 70 }, { below = 10, score = 40 }]
-else_score = 0
+bands = [{ below = 1, grade = "A" }, { below = 3, grade = "B" }]
+else_grade = "C"
 
 [[metrics]]
 key = "os_supported"
 label = "OSサポート状況"
 category = "maintenance"
-weight = 1.0
 direction = "higher"
-bands = [{ at_least = 1, score = 100 }]
-else_score = 0
+bands = [{ at_least = 1, grade = "A" }]
+else_grade = "D"
 value_labels = { "1" = "サポート中", "0" = "サポート終了" }
