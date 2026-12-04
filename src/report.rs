@@ -1,6 +1,6 @@
 //! 結果の表示とファイル出力
 
-use crate::config::{CATEGORIES, Config, Grade};
+use crate::config::{CATEGORIES, Config, Grade, Os};
 use crate::facts::Facts;
 use crate::scoring::{Evaluation, grade_str};
 use serde::Serialize;
@@ -69,17 +69,27 @@ pub fn render_console(cfg: &Config, f: &Facts, e: &Evaluation) -> String {
         .and_then(|b| cfg.os_support.builds.iter().find(|x| x.build == b))
         .map(|x| format!(" {}", x.version))
         .unwrap_or_default();
-    let _ = writeln!(
-        o,
-        " OS       : {} (ビルド {}{ver}){}",
-        f.os_caption.as_deref().unwrap_or("-"),
-        f.os_build.map_or("-".to_string(), |b| b.to_string()),
-        if f.os_is_enterprise {
-            " [Enterprise/Education]"
-        } else {
-            ""
+    let enterprise = if f.os_is_enterprise {
+        " [Enterprise/Education]"
+    } else {
+        ""
+    };
+    match f.os_build {
+        Some(b) => {
+            let _ = writeln!(
+                o,
+                " OS       : {} (ビルド {b}{ver}){enterprise}",
+                f.os_caption.as_deref().unwrap_or("-"),
+            );
         }
-    );
+        None => {
+            let _ = writeln!(
+                o,
+                " OS       : {}{enterprise}",
+                f.os_caption.as_deref().unwrap_or("-"),
+            );
+        }
+    }
     let when: String = f
         .collected_at
         .replacen('T', " ", 1)
@@ -142,24 +152,28 @@ pub fn render_console(cfg: &Config, f: &Facts, e: &Evaluation) -> String {
         );
     }
     if f.battery.present {
-        let _ = writeln!(
-            o,
-            "   バッテリー: 設計 {} mWh / 満充電 {} mWh / サイクル {} （取得元: {}）",
-            f.battery
-                .design_mwh
-                .map_or("-".into(), |v| format!("{v:.0}")),
-            f.battery
-                .full_charge_mwh
-                .map_or("-".into(), |v| format!("{v:.0}")),
-            f.battery
-                .cycle_count
-                .map_or("-".into(), |v| format!("{v:.0}")),
-            if f.battery.source.is_empty() {
-                "-"
-            } else {
-                &f.battery.source
-            }
-        );
+        let source = if f.battery.source.is_empty() {
+            "-"
+        } else {
+            &f.battery.source
+        };
+        let n = |v: Option<f64>| v.map_or("-".into(), |v| format!("{v:.0}"));
+        if let Some(pct) = f.battery.max_capacity_pct {
+            let _ = writeln!(
+                o,
+                "   バッテリー: 最大容量 {pct:.0}% / サイクル {} / 状態 {} （取得元: {source}）",
+                n(f.battery.cycle_count),
+                f.battery.condition.as_deref().unwrap_or("-"),
+            );
+        } else {
+            let _ = writeln!(
+                o,
+                "   バッテリー: 設計 {} mWh / 満充電 {} mWh / サイクル {} （取得元: {source}）",
+                n(f.battery.design_mwh),
+                n(f.battery.full_charge_mwh),
+                n(f.battery.cycle_count),
+            );
+        }
     } else {
         let _ = writeln!(o, "   バッテリー: なし（評価から除外）");
     }
@@ -171,13 +185,16 @@ pub fn render_console(cfg: &Config, f: &Facts, e: &Evaluation) -> String {
             f.last_patch_kb.as_deref().unwrap_or("-")
         );
     }
-    if let Some(n) = f.events.get("unexpected_stop_6008").copied().flatten() {
-        let _ = writeln!(o, "   予期しない停止(6008): {n} 件（参考値・採点対象外）");
+    // 以下は Windows のイベントログに関する項目
+    if f.os == Os::Windows {
+        if let Some(n) = f.events.get("unexpected_stop_6008").copied().flatten() {
+            let _ = writeln!(o, "   予期しない停止(6008): {n} 件（参考値・採点対象外）");
+        }
+        if let Some(d) = f.system_log_coverage_days {
+            let _ = writeln!(o, "   システムログ保存期間: 約 {d:.0} 日分");
+        }
+        let _ = writeln!(o, "   起動記録: {} 件", f.boot_times_sec.len());
     }
-    if let Some(d) = f.system_log_coverage_days {
-        let _ = writeln!(o, "   システムログ保存期間: 約 {d:.0} 日分");
-    }
-    let _ = writeln!(o, "   起動記録: {} 件", f.boot_times_sec.len());
 
     if !f.warnings.is_empty() {
         let _ = writeln!(o, "{thin}");
@@ -582,5 +599,36 @@ mod sample {
         let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 27).unwrap();
         let e = evaluate(&cfg, &f.to_values(&cfg.os_support, today));
         println!("{}", render_console(&cfg, &f, &e));
+    }
+
+    #[test]
+    fn macos_console_has_no_windows_lines() {
+        let mut cfg = Config::default_embedded();
+        cfg.retain_os(Os::Macos);
+        let mut f = Facts {
+            os: Os::Macos,
+            os_caption: Some("macOS 27.2.1 (26B131)".into()),
+            ..Default::default()
+        };
+        f.battery = BatteryInfo {
+            present: true,
+            max_capacity_pct: Some(77.0),
+            cycle_count: Some(1146.0),
+            condition: Some("Check Battery".into()),
+            source: "system_profiler".into(),
+            ..Default::default()
+        };
+        f.events.insert("unexpected_stop_6008".into(), Some(2));
+        let e = evaluate(
+            &cfg,
+            &f.to_values(&cfg.os_support, chrono::Local::now().date_naive()),
+        );
+        let text = render_console(&cfg, &f, &e);
+        assert!(text.contains(" OS       : macOS 27.2.1 (26B131)\n"));
+        assert!(text.contains("最大容量 77% / サイクル 1146 / 状態 Check Battery"));
+        assert!(text.contains("カーネルパニック"));
+        assert!(!text.contains("起動記録"));
+        assert!(!text.contains("6008"));
+        assert!(!text.contains("BSOD"));
     }
 }
