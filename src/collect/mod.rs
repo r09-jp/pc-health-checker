@@ -3,6 +3,7 @@
 pub mod events;
 #[cfg(windows)]
 pub mod flex;
+#[cfg(any(target_os = "macos", test))]
 pub mod macos;
 #[cfg(windows)]
 pub mod wmi_data;

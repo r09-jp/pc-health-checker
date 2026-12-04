@@ -42,7 +42,7 @@ pub enum Os {
 }
 
 impl Os {
-    /// このバイナリが動いている OS
+    /// このバイナリが動いている OS。macOS 以外は Windows として扱う（Linux などでは値を収集しない）
     pub const CURRENT: Os = if cfg!(target_os = "macos") {
         Os::Macos
     } else {

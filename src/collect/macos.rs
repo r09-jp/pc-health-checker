@@ -3,12 +3,11 @@
 //! コマンドを実行する部分は macOS 専用。
 //! 出力を読み取る `parse_*` と集計は純粋な関数にして、どの OS でもテストできるようにしている
 
-#![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
-
-use crate::facts::{BatteryInfo, DiskInfo, Facts, real_serial};
+#[cfg(target_os = "macos")]
+use crate::facts::Facts;
+use crate::facts::{BatteryInfo, DiskInfo, real_serial};
 use chrono::{DateTime, Duration, Utc};
 use serde_json::Value;
-use std::path::Path;
 
 const GB: f64 = 1024.0 * 1024.0 * 1024.0;
 
@@ -130,16 +129,26 @@ pub fn parse_memsize(s: &str) -> Option<f64> {
     s.trim().parse::<f64>().ok().map(|b| round1(b / GB))
 }
 
-/// `df -kP /` から (容量 GB, 空き GB) を取り出す
-pub fn parse_df(s: &str) -> Option<(f64, f64)> {
+/// ボリュームの容量と空き（GB）
+#[derive(Debug, PartialEq)]
+pub struct DiskSpace {
+    pub size_gb: f64,
+    pub free_gb: f64,
+}
+
+/// `df -kP /` から容量と空きを取り出す
+pub fn parse_df(s: &str) -> Option<DiskSpace> {
     let mut cols = s.lines().nth(1)?.split_whitespace();
     let blocks: f64 = cols.nth(1)?.parse().ok()?;
     let avail: f64 = cols.nth(1)?.parse().ok()?;
-    Some((round1(blocks * 1024.0 / GB), round1(avail * 1024.0 / GB)))
+    Some(DiskSpace {
+        size_gb: round1(blocks * 1024.0 / GB),
+        free_gb: round1(avail * 1024.0 / GB),
+    })
 }
 
 /// InstallHistory.plist（XML 形式）から、最後の macOS 本体の更新を探す。
-/// XProtect などのデータ更新はほぼ毎日入るので、processName が softwareupdated で
+/// XProtect などのデータ更新も processName が softwareupdated で記録されるので、
 /// displayName に macOS を含むものだけを数える
 pub fn parse_install_history(xml: &str) -> Result<Option<(DateTime<Utc>, String)>, String> {
     let opt = roxmltree::ParsingOptions {
@@ -181,23 +190,45 @@ pub fn parse_install_history(xml: &str) -> Result<Option<(DateTime<Utc>, String)
     Ok(latest)
 }
 
-/// 診断レポートのファイル（名前, 更新日時）から、期間内の件数を数える。
-/// 戻り値は (カーネルパニック, Jetsam)
-pub fn count_reports(
-    files: &[(String, DateTime<Utc>)],
-    now: DateTime<Utc>,
-    period_days: u32,
-) -> (u64, u64) {
+/// 診断レポートのファイル 1 つ
+pub struct ReportFile {
+    pub name: String,
+    pub modified: DateTime<Utc>,
+}
+
+/// 期間内の診断レポートの件数
+#[derive(Debug, PartialEq)]
+pub struct ReportCounts {
+    pub kernel_panic: u64,
+    pub jetsam: u64,
+}
+
+/// 診断レポートのファイルから、期間内の件数を数える。
+/// Apple Silicon では 1 回のパニックで panic-base-<日時>.panic と panic-full-<日時>.panic の
+/// 2 つが残ることがあるので、日時の部分が同じものは 1 件として数える
+pub fn count_reports(files: &[ReportFile], now: DateTime<Utc>, period_days: u32) -> ReportCounts {
     let since = now - Duration::days(period_days as i64);
-    let (mut panics, mut jetsam) = (0, 0);
-    for (name, _) in files.iter().filter(|(_, t)| *t >= since) {
+    let mut panics = std::collections::BTreeSet::new();
+    let mut jetsam = 0;
+    for name in files
+        .iter()
+        .filter(|f| f.modified >= since)
+        .map(|f| f.name.as_str())
+    {
         if name.ends_with(".panic") {
-            panics += 1;
+            let key = ["panic-base-", "panic-full-"]
+                .iter()
+                .find_map(|p| name.strip_prefix(p))
+                .unwrap_or(name);
+            panics.insert(key);
         } else if name.starts_with("JetsamEvent-") && name.ends_with(".ips") {
             jetsam += 1;
         }
     }
-    (panics, jetsam)
+    ReportCounts {
+        kernel_panic: panics.len() as u64,
+        jetsam,
+    }
 }
 
 // ------------------------------------------------------------------
@@ -224,8 +255,12 @@ pub fn hostname() -> String {
         ("hostname", &["-s"][..]),
     ]
     .iter()
-    .find_map(|(p, a)| run(p, a).ok().map(|s| s.trim().to_string()))
-    .filter(|s| !s.is_empty())
+    .find_map(|(p, a)| {
+        run(p, a)
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    })
     .unwrap_or_else(|| "unknown".into())
 }
 
@@ -302,9 +337,9 @@ pub fn collect_memory(f: &mut Facts) {
 #[cfg(target_os = "macos")]
 pub fn collect_system_drive(f: &mut Facts) {
     match run("df", &["-kP", "/"]).ok().as_deref().and_then(parse_df) {
-        Some((size, free)) => {
-            f.system_size_gb = Some(size);
-            f.system_free_gb = Some(free);
+        Some(space) => {
+            f.system_size_gb = Some(space.size_gb);
+            f.system_free_gb = Some(space.free_gb);
         }
         None => f
             .warnings
@@ -346,25 +381,27 @@ pub fn collect_reports(f: &mut Facts, period_days: u32) {
     const DIR: &str = "/Library/Logs/DiagnosticReports";
     let mut files = Vec::new();
     for dir in [DIR.to_string(), format!("{DIR}/Retired")] {
-        match list_files(Path::new(&dir)) {
+        match list_files(std::path::Path::new(&dir)) {
             Ok(mut v) => files.append(&mut v),
             Err(e) => {
-                f.warnings
-                    .push(format!("診断レポート {dir} を読めませんでした: {e}"));
+                f.warnings.push(format!(
+                    "診断レポート {dir} を読めませんでした: {e}（管理者アカウントで実行するか、sudo を付けて実行してください）"
+                ));
                 f.events.insert("kernel_panic".into(), None);
                 f.events.insert("jetsam_events".into(), None);
                 return;
             }
         }
     }
-    let (panics, jetsam) = count_reports(&files, Utc::now(), period_days);
-    f.events.insert("kernel_panic".into(), Some(panics));
-    f.events.insert("jetsam_events".into(), Some(jetsam));
+    let counts = count_reports(&files, Utc::now(), period_days);
+    f.events
+        .insert("kernel_panic".into(), Some(counts.kernel_panic));
+    f.events.insert("jetsam_events".into(), Some(counts.jetsam));
 }
 
-/// フォルダ内のファイルの（名前, 更新日時）。フォルダがなければ空
+/// フォルダ内のファイル。フォルダがなければ空
 #[cfg(target_os = "macos")]
-fn list_files(dir: &Path) -> std::io::Result<Vec<(String, DateTime<Utc>)>> {
+fn list_files(dir: &std::path::Path) -> std::io::Result<Vec<ReportFile>> {
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -374,7 +411,10 @@ fn list_files(dir: &Path) -> std::io::Result<Vec<(String, DateTime<Utc>)>> {
         .flatten()
         .filter_map(|e| {
             let mtime = e.metadata().ok()?.modified().ok()?;
-            Some((e.file_name().to_string_lossy().into_owned(), mtime.into()))
+            Some(ReportFile {
+                name: e.file_name().to_string_lossy().into_owned(),
+                modified: mtime.into(),
+            })
         })
         .collect())
 }
@@ -504,9 +544,13 @@ mod tests {
     fn df_output() {
         let out = "Filesystem     1024-blocks      Used Available Capacity  Mounted on\n\
                    /dev/disk3s1s1   482797652  13434668 300831796     5%    /\n";
-        let (size, free) = parse_df(out).unwrap();
-        assert_eq!(size, 460.4);
-        assert_eq!(free, 286.9);
+        assert_eq!(
+            parse_df(out),
+            Some(DiskSpace {
+                size_gb: 460.4,
+                free_gb: 286.9
+            })
+        );
         assert_eq!(parse_df("Filesystem\n"), None);
     }
 
@@ -578,10 +622,16 @@ mod tests {
     #[test]
     fn report_counts_within_period() {
         let now = t("2026-12-04T00:00:00Z");
-        let f = |n: &str, ts: &str| (n.to_string(), t(ts));
+        let f = |n: &str, ts: &str| ReportFile {
+            name: n.to_string(),
+            modified: t(ts),
+        };
         let files = vec![
             f("Kernel_2026-12-01-101010.panic", "2026-12-01T10:10:10Z"),
             f("Kernel_2026-11-20-101010.panic", "2026-11-20T10:10:10Z"),
+            // 同じパニックの base と full は 1 件
+            f("panic-base-2026-11-25-101010.panic", "2026-11-25T10:10:10Z"),
+            f("panic-full-2026-11-25-101010.panic", "2026-11-25T10:10:10Z"),
             // 期間（30 日）より前
             f("Kernel_2026-10-01-101010.panic", "2026-10-01T10:10:10Z"),
             f("JetsamEvent-2026-11-30-082706.ips", "2026-11-30T08:27:06Z"),
@@ -591,7 +641,11 @@ mod tests {
             f("JetsamEvent-2026-12-01-101010.diag", "2026-12-01T10:10:10Z"),
             f("Safari_2026-12-01.ips", "2026-12-01T10:10:10Z"),
         ];
-        assert_eq!(count_reports(&files, now, 30), (2, 1));
-        assert_eq!(count_reports(&[], now, 30), (0, 0));
+        let counts = |files: &[ReportFile]| {
+            let c = count_reports(files, now, 30);
+            (c.kernel_panic, c.jetsam)
+        };
+        assert_eq!(counts(&files), (3, 1));
+        assert_eq!(counts(&[]), (0, 0));
     }
 }

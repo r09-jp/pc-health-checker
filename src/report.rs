@@ -133,15 +133,23 @@ pub fn render_console(cfg: &Config, f: &Facts, e: &Evaluation) -> String {
     let _ = writeln!(o, "{thin}");
     let _ = writeln!(o, " [補足]");
     for d in &f.disks {
+        // macOS では温度を集めないので、温度の欄は Windows だけに出す
+        let temp = if f.os == Os::Windows {
+            format!(
+                " 温度 {}℃ 最高 {}℃",
+                d.temperature.map_or("-".into(), |v| format!("{v:.0}")),
+                d.temperature_max.map_or("-".into(), |v| format!("{v:.0}")),
+            )
+        } else {
+            String::new()
+        };
         let _ = writeln!(
             o,
-            "   ディスク: {} ({} / {} / {}GB) 温度 {}℃ 最高 {}℃",
+            "   ディスク: {} ({} / {} / {}GB){temp}",
             d.name,
             d.media_type,
             d.bus_type,
             d.size_gb.map_or("-".into(), |v| format!("{v:.0}")),
-            d.temperature.map_or("-".into(), |v| format!("{v:.0}")),
-            d.temperature_max.map_or("-".into(), |v| format!("{v:.0}")),
         );
     }
     if f.battery.present {

@@ -141,7 +141,12 @@ fn run(args: &Args) -> i32 {
     cfg.retain_os(config::Os::CURRENT);
 
     eprintln!("PC の状態を確認しています（設定: {source}）");
-    let facts = collect::collect(&cfg);
+    let mut facts = collect::collect(&cfg);
+    if config::Os::CURRENT == config::Os::Macos && cfg.os_support.macos.is_none() {
+        facts.warnings.push(
+            "設定ファイルに [os_support.macos] がないため、OS サポート状況を判定できません。新しい pc_health.toml に置き換えてください".into(),
+        );
+    }
     let today = chrono::Local::now().date_naive();
     let values = facts.to_values(&cfg.os_support, today);
     let eval = scoring::evaluate(&cfg, &values);
