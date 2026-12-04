@@ -360,6 +360,7 @@ pub fn parse_battery_xml(text: &str) -> Result<BatteryInfo, String> {
             .filter_map(|b| num(*b, "CycleCount"))
             .reduce(f64::max),
         source: "powercfg".into(),
+        ..Default::default()
     })
 }
 

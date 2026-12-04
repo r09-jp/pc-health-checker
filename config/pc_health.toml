@@ -58,6 +58,13 @@ version = "26H1"
 consumer_end = "2028-03-14"
 enterprise_end = "2029-03-13"
 
+# macOS のサポート判定
+#   Apple は現行と直近 2 つのメジャー版にセキュリティ更新を出す慣例。
+#   2026-12 時点で 27 / 26 / 15 がサポート中。毎年秋に更新する。
+#   min_major 以上のメジャー版を「サポート中」とみなす。
+[os_support.macos]
+min_major = 15
+
 # =====================================================================
 #  評価指標
 #   category  : health（健全性）/ comfort（快適性）/ maintenance（保守状態）
@@ -65,6 +72,8 @@ enterprise_end = "2029-03-13"
 #               higher = 値が大きいほど良い（bands は at_least＝以上）
 #   bands     : 上から順に判定し、最初に当てはまったランク（A / B / C / D）
 #   else_grade: どれにも当てはまらないときのランク
+#   os        : その指標を使う OS（windows / macos）。省略すると両方で使う
+#               実行中の OS に当てはまらない指標は、読み込み時に取り除く
 #   値が取得できなかった指標は判定から除外します
 # =====================================================================
 
@@ -80,6 +89,7 @@ value_labels = { "0" = "Healthy", "1" = "Warning", "2" = "Unhealthy" }
 
 [[metrics]]
 key = "disk_wear"
+os = ["windows"]
 label = "SSD摩耗度"
 unit = "%"
 category = "health"
@@ -89,6 +99,7 @@ else_grade = "D"
 
 [[metrics]]
 key = "disk_uncorrected_errors"
+os = ["windows"]
 label = "ディスク訂正不能エラー"
 unit = "件"
 category = "health"
@@ -98,6 +109,7 @@ else_grade = "D"
 
 [[metrics]]
 key = "disk_events"
+os = ["windows"]
 label = "ディスク関連イベント(7/51/153)"
 unit = "件"
 category = "health"
@@ -107,6 +119,7 @@ else_grade = "D"
 
 [[metrics]]
 key = "bsod"
+os = ["windows"]
 label = "BSOD(1001)"
 unit = "件"
 category = "health"
@@ -116,6 +129,7 @@ else_grade = "D"
 
 [[metrics]]
 key = "unexpected_shutdown"
+os = ["windows"]
 label = "予期しない再起動(41)"
 unit = "件"
 category = "health"
@@ -125,6 +139,7 @@ else_grade = "D"
 
 [[metrics]]
 key = "whea_corrected"
+os = ["windows"]
 label = "WHEAエラー(17/19/47)"
 unit = "件"
 category = "health"
@@ -134,6 +149,7 @@ else_grade = "D"
 
 [[metrics]]
 key = "whea_fatal"
+os = ["windows"]
 label = "WHEA致命的エラー(18)"
 unit = "件"
 category = "health"
@@ -143,6 +159,7 @@ else_grade = "D"
 
 [[metrics]]
 key = "ntfs_corruption"
+os = ["windows"]
 label = "NTFS破損(55/98)"
 unit = "件"
 category = "health"
@@ -152,6 +169,7 @@ else_grade = "D"
 
 [[metrics]]
 key = "stability_index"
+os = ["windows"]
 label = "システム安定性指数"
 category = "health"
 direction = "higher"
@@ -167,6 +185,16 @@ direction = "higher"
 bands = [{ at_least = 80, grade = "A" }, { at_least = 70, grade = "B" }, { at_least = 50, grade = "C" }]
 else_grade = "D"
 
+[[metrics]]
+key = "kernel_panic"
+os = ["macos"]
+label = "カーネルパニック"
+unit = "件"
+category = "health"
+direction = "lower"
+bands = [{ below = 1, grade = "A" }, { below = 2, grade = "B" }, { below = 3, grade = "C" }]
+else_grade = "D"
+
 # ---------------- 快適性 ----------------
 [[metrics]]
 key = "memory_gb"
@@ -179,6 +207,7 @@ else_grade = "C"
 
 [[metrics]]
 key = "memory_exhaustion"
+os = ["windows"]
 label = "メモリ不足イベント(2004)"
 unit = "件"
 category = "comfort"
@@ -188,6 +217,7 @@ else_grade = "D"
 
 [[metrics]]
 key = "cpu_throttle"
+os = ["windows"]
 label = "CPU速度制限イベント(37)"
 unit = "件"
 category = "comfort"
@@ -197,6 +227,7 @@ else_grade = "D"
 
 [[metrics]]
 key = "boot_time_sec"
+os = ["windows"]
 label = "起動時間(中央値)"
 unit = "秒"
 category = "comfort"
@@ -215,6 +246,7 @@ else_grade = "C"
 
 [[metrics]]
 key = "gpu_recovery"
+os = ["windows"]
 label = "GPUドライバー回復(4101)"
 unit = "件"
 category = "comfort"
@@ -224,12 +256,23 @@ else_grade = "D"
 
 [[metrics]]
 key = "power_on_hours"
+os = ["windows"]
 label = "使用時間(ディスク通電)"
 unit = "時間"
 category = "comfort"
 direction = "lower"
 bands = [{ below = 10000, grade = "A" }, { below = 20000, grade = "B" }]
 else_grade = "C"
+
+[[metrics]]
+key = "jetsam_events"
+os = ["macos"]
+label = "メモリ不足イベント(Jetsam)"
+unit = "件"
+category = "comfort"
+direction = "lower"
+bands = [{ below = 1, grade = "A" }, { below = 3, grade = "B" }, { below = 10, grade = "C" }]
+else_grade = "D"
 
 # ---------------- 保守状態 ----------------
 [[metrics]]
@@ -243,6 +286,7 @@ else_grade = "C"
 
 [[metrics]]
 key = "wu_failures"
+os = ["windows"]
 label = "Windows Update失敗(20)"
 unit = "件"
 category = "maintenance"
