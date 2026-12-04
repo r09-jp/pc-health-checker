@@ -1,4 +1,4 @@
-//! pc-health: Windows 11 PC の状態を定量評価して総合スコアを出す
+//! pc-health: Windows 11 PC の状態を定量評価して総合ランクを出す
 //!
 //! 使い方: pc-health.exe [オプション]
 //!   --config <path>        評価設定ファイル（省略時は exe と同じフォルダの pc_health.toml、なければ内蔵設定）
