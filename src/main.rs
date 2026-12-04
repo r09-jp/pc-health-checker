@@ -113,7 +113,7 @@ fn main() {
 
 fn run(args: &Args) -> i32 {
     // 設定の決定
-    let (cfg, source) = match &args.config {
+    let (mut cfg, source) = match &args.config {
         Some(p) => match Config::load(p) {
             Ok(c) => (c, p.display().to_string()),
             Err(e) => {
@@ -136,6 +136,9 @@ fn run(args: &Args) -> i32 {
             }
         }
     };
+
+    // 実行中の OS で使わない指標は、以降の処理から外す
+    cfg.retain_os(config::Os::CURRENT);
 
     eprintln!("PC の状態を確認しています（設定: {source}）");
     let facts = collect::collect(&cfg);

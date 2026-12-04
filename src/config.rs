@@ -32,6 +32,24 @@ pub enum Grade {
     D,
 }
 
+/// 対応する OS
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Os {
+    #[default]
+    Windows,
+    Macos,
+}
+
+impl Os {
+    /// このバイナリが動いている OS
+    pub const CURRENT: Os = if cfg!(target_os = "macos") {
+        Os::Macos
+    } else {
+        Os::Windows
+    };
+}
+
 /// 軸（カテゴリ）のキーと表示名。表示はこの順に並べる
 pub const CATEGORIES: [(&str, &str); 3] = [
     ("health", "健全性"),
@@ -45,6 +63,14 @@ pub struct OsSupportConfig {
     pub unknown_newer_build_is_supported: bool,
     #[serde(default)]
     pub builds: Vec<OsBuild>,
+    /// macOS のサポート判定。省略すると macOS では判定しない
+    pub macos: Option<MacOsSupport>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct MacOsSupport {
+    /// この版以上のメジャー版をサポート中とみなす
+    pub min_major: u32,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -84,6 +110,13 @@ pub struct MetricDef {
     pub else_grade: Grade,
     #[serde(default)]
     pub value_labels: BTreeMap<String, String>,
+    /// この指標を使う OS。省略すると全 OS で使う
+    #[serde(default = "all_os")]
+    pub os: Vec<Os>,
+}
+
+fn all_os() -> Vec<Os> {
+    vec![Os::Windows, Os::Macos]
 }
 
 impl Config {
@@ -104,6 +137,11 @@ impl Config {
         Self::from_str(DEFAULT_CONFIG).expect("埋め込み設定が不正です")
     }
 
+    /// `os` で使わない指標を取り除く
+    pub fn retain_os(&mut self, os: Os) {
+        self.metrics.retain(|m| m.os.contains(&os));
+    }
+
     fn validate(&self) -> Result<(), String> {
         if self.period_days == 0 {
             return Err("period_days は 1 以上にしてください".into());
@@ -112,6 +150,12 @@ impl Config {
         for m in &self.metrics {
             if !seen.insert(m.key.as_str()) {
                 return Err(format!("指標 {} が重複しています", m.key));
+            }
+            if m.os.is_empty() {
+                return Err(format!(
+                    "指標 {} の os が空です（windows / macos のどちらか、または両方を指定してください）",
+                    m.key
+                ));
             }
             if !CATEGORIES.iter().any(|(k, _)| *k == m.category) {
                 return Err(format!(
@@ -155,7 +199,43 @@ mod tests {
         let c = Config::default_embedded();
         assert_eq!(c.period_days, 30);
         assert_eq!(c.rank.b_count_for_c, 3);
-        assert_eq!(c.metrics.len(), 21);
+        assert_eq!(c.metrics.len(), 23);
+    }
+
+    #[test]
+    fn retain_os_keeps_metrics_for_each_os() {
+        let keys = |os: Os| {
+            let mut c = Config::default_embedded();
+            c.retain_os(os);
+            c.metrics.into_iter().map(|m| m.key).collect::<Vec<_>>()
+        };
+        let mut mac = keys(Os::Macos);
+        mac.sort();
+        let mut want = vec![
+            "disk_health",
+            "battery_health",
+            "memory_gb",
+            "system_free_pct",
+            "days_since_patch",
+            "os_supported",
+            "kernel_panic",
+            "jetsam_events",
+        ];
+        want.sort();
+        assert_eq!(mac, want);
+
+        let win = keys(Os::Windows);
+        assert_eq!(win.len(), 21);
+        assert!(
+            !win.iter()
+                .any(|k| k == "kernel_panic" || k == "jetsam_events")
+        );
+    }
+
+    #[test]
+    fn rejects_empty_os() {
+        let s = DEFAULT_CONFIG.replacen("key = \"disk_wear\"", "key = \"disk_wear\"\nos = []", 1);
+        assert!(Config::from_str(&s).is_err());
     }
 
     #[test]

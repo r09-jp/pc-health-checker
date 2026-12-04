@@ -513,6 +513,7 @@ mod tests {
     fn pro_education_uses_consumer_end() {
         // 設定ファイルの終了日に依存しないよう、終了日を明示した設定で確認する
         let cfg = OsSupportConfig {
+            macos: None,
             unknown_newer_build_is_supported: false,
             builds: vec![crate::config::OsBuild {
                 build: 26100,
