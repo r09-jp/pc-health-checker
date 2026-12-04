@@ -1,8 +1,8 @@
 //! pc-health: Windows 11 / macOS の PC の状態を定量評価して総合ランクを出す
 //!
 //! 使い方: pc-health [オプション]
-//!   --config <path>        評価設定ファイル（省略時は 実行ファイルと同じフォルダの pc_health.toml、なければ内蔵設定）
-//!   --out <dir>            結果の出力先（省略時は 実行ファイルと同じフォルダの results）
+//!   --config <path>        評価設定ファイル（省略時は実行ファイルと同じフォルダの pc_health.toml、なければ内蔵設定）
+//!   --out <dir>            結果の出力先（省略時は実行ファイルと同じフォルダの results）
 //!   --no-file              ファイルを出力しない
 //!   --no-pause             終了時に Enter 待ちをしない（一斉実行用）
 //!   --write-config <path>  内蔵の設定ファイルを書き出して終了
@@ -59,8 +59,8 @@ const HELP: &str = "\
 pc-health - PC の状態を定量評価します
 
 使い方: pc-health [オプション]
-  --config <path>        評価設定ファイル（省略時は 実行ファイルと同じフォルダの pc_health.toml、なければ内蔵設定）
-  --out <dir>            結果の出力先フォルダ（省略時は 実行ファイルと同じフォルダの results）
+  --config <path>        評価設定ファイル（省略時は実行ファイルと同じフォルダの pc_health.toml、なければ内蔵設定）
+  --out <dir>            結果の出力先フォルダ（省略時は実行ファイルと同じフォルダの results）
   --no-file              JSON / CSV を出力しない
   --no-pause             終了時に Enter 待ちをしない（一斉実行・タスク実行用）
   --write-config <path>  内蔵の設定ファイルを書き出して終了

@@ -74,22 +74,15 @@ pub fn render_console(cfg: &Config, f: &Facts, e: &Evaluation) -> String {
     } else {
         ""
     };
-    match f.os_build {
-        Some(b) => {
-            let _ = writeln!(
-                o,
-                " OS       : {} (ビルド {b}{ver}){enterprise}",
-                f.os_caption.as_deref().unwrap_or("-"),
-            );
-        }
-        None => {
-            let _ = writeln!(
-                o,
-                " OS       : {}{enterprise}",
-                f.os_caption.as_deref().unwrap_or("-"),
-            );
-        }
-    }
+    let build = f
+        .os_build
+        .map(|b| format!(" (ビルド {b}{ver})"))
+        .unwrap_or_default();
+    let _ = writeln!(
+        o,
+        " OS       : {}{build}{enterprise}",
+        f.os_caption.as_deref().unwrap_or("-"),
+    );
     let when: String = f
         .collected_at
         .replacen('T', " ", 1)
