@@ -1,7 +1,7 @@
 name: ci
 
-# pull request のたびに Windows でテストを実行する。
-# 収集処理は Windows 専用コード（cfg(windows)）を含むため、本番と同じ Windows 上でビルド・テストする。
+# pull request のたびに Windows と macOS でテストを実行する。
+# 収集処理は OS 専用コード（cfg(windows) / cfg(target_os = "macos")）を含むため、本番と同じ OS 上でビルド・テストする。
 on:
   pull_request:
 
@@ -25,6 +25,16 @@ jobs:
 
   test:
     runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test
+        run: cargo test --locked
+
+  test-macos:
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
 
