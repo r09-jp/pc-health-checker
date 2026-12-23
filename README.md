@@ -1,31 +1,51 @@
-# pc-health — PC 状態評価ツール（Windows 11）
+# pc-health — PC 状態評価ツール（Windows 11 / macOS）
 
 貸出用 PC の状態を定量的に評価し、ランク（A〜D）とその理由を出すツールです。
-対象 PC で `pc-health.exe` を実行するだけで、収集 → 採点 → 結果表示・保存まで行います。
+対象 PC で `pc-health.exe`（Mac は `pc-health`）を実行するだけで、収集 → 採点 → 結果表示・保存まで行います。
 
 ## ダウンロード
 
 [Releases](https://github.com/r09-jp/pc-health-checker/releases/latest) から
-`pc-health-checker_vX.Y.Z_win64.zip` をダウンロードして展開してください。
-中身は `pc-health.exe`・`pc_health.toml`・`README.md` です。
+OS に合わせた zip をダウンロードして展開してください。
+
+| OS | ファイル | 中身 |
+|---|---|---|
+| Windows 11 | `pc-health-checker_vX.Y.Z_win64.zip` | `pc-health.exe`・`pc_health.toml`・`README.md` |
+| macOS（Intel / Apple Silicon 両対応） | `pc-health-checker_vX.Y.Z_macos.zip` | `pc-health`・`pc_health.toml`・`README.md` |
 
 > **初回実行時の警告について**
 > 署名していない exe のため、「Windows によって PC が保護されました」（SmartScreen）と表示されることがあります。
 > 「詳細情報」→「実行」で起動できます。
 > 毎回表示されないようにするには、展開する**前に** zip ファイルを右クリック →「プロパティ」→「許可する」にチェックを入れてから展開してください。
 
-## 使い方
+## 使い方（Windows）
 
 1. `pc-health.exe` と `pc_health.toml` を同じフォルダに置く（USB メモリや共有フォルダでも可）
 2. `pc-health.exe` をダブルクリック（UAC で「はい」を選択。管理者権限が必要です）
 3. 30 秒〜1 分ほどで結果が表示され、`results` フォルダに保存されます
 
+## 使い方（Mac）
+
+1. zip を展開する
+2. Finder で `pc-health` をダブルクリックする（ターミナルが開き、結果が表示されます）
+3. 数秒で結果が表示され、`results` フォルダに保存されます
+
+> **初回実行時の警告について**
+> Mac 版はアドホック署名のみで、Developer ID 署名・公証はしていません。「開けません」と表示される場合があります。
+> 「システム設定」→「プライバシーとセキュリティ」を開き、下の方にある `pc-health` の「このまま開く」を押してください。
+
+管理者アカウントでの通常実行を推奨します。診断レポートを読めない場合は、カーネルパニックと Jetsam を採点から除き、画面に注意を表示します。
+
+SSD の詳細も調べたい場合は、Homebrew で `brew install smartmontools` を実行してから起動してください。
+`/opt/homebrew/sbin` または `/usr/local/sbin` にある `smartctl` を自動で使います。
+`sudo` などで root として実行した場合は Homebrew のコマンドを使いません。
+
 ### オプション
 
 | オプション | 内容 |
 |---|---|
-| `--config <path>` | 評価設定ファイルを指定（省略時は exe と同じフォルダの `pc_health.toml`、なければ内蔵設定） |
-| `--out <dir>` | 結果の出力先（省略時は exe と同じフォルダの `results`） |
+| `--config <path>` | 評価設定ファイルを指定（省略時は実行ファイルと同じフォルダの `pc_health.toml`、なければ内蔵設定） |
+| `--out <dir>` | 結果の出力先（省略時は実行ファイルと同じフォルダの `results`） |
 | `--no-file` | JSON / CSV を保存しない |
 | `--no-pause` | 終了時の Enter 待ちをしない（一斉実行・タスク実行用） |
 | `--write-config <path>` | 内蔵の設定ファイルを書き出して終了 |
@@ -43,9 +63,9 @@ pc-health.exe --out \\fileserver\it\pc-health\results --no-pause
   `PF3ABCDE_20261203_2.json`、`_3.json` … と番号を付けます。
   シリアル番号を取得できない端末（BIOS に定型文しか入っていない場合など）は、
   シリアル番号の代わりに端末名を使います。このときは画面の「注意」にも理由を表示します。
-- **`results/summary.csv`**: 1 回の実行につき 1 行追記（Excel でそのまま開けます）。
+- **Windows は `results/summary.csv`、Mac は `results/summary_mac.csv`**: 1 回の実行につき 1 行追記（Excel でそのまま開けます）。
   台帳との突き合わせ用に、シリアル番号・機種も出力します。
-  設定を変えて列構成が変わった場合は `summary_1.csv` などの別ファイルに出力します。
+  設定を変えて列構成が変わった場合は `summary_1.csv`、`summary_mac_1.csv` などの別ファイルに出力します。
 
 終了コード: 0 = 正常、1 = 設定エラーまたはファイル保存失敗、2 = 引数エラー
 
@@ -58,6 +78,7 @@ pc-health.exe --out \\fileserver\it\pc-health\results --no-pause
 - 画面・JSON・CSV には、総合ランクを決めた指標を「理由」として出します
 - 軸（健全性・快適性・保守状態）は表示のまとまりです。軸ごとに、その中でいちばん悪いランクを表示します
 - 値が取れなかった指標（例: デスクトップのバッテリー）は判定から除外します
+- 実行している OS に当てはまらない指標は、表示も判定もしません（下の指標一覧の「対象」を参照）
 - イベント件数は直近 30 日で集計します
 
 ### 指標一覧
@@ -75,8 +96,10 @@ pc-health.exe --out \\fileserver\it\pc-health\results --no-pause
 | | NTFS 破損（55, 98 の警告以上） | 0件 | ― | 1件 | 2件以上 |
 | | システム安定性指数 | 8以上 | 6〜7.9 | 4〜5.9 | 4未満 |
 | | バッテリー劣化率 | 80%以上 | 70〜79% | 50〜69% | 50%未満 |
+| | カーネルパニック（Mac のみ） | 0件 | 1件 | 2件 | 3件以上 |
 | 快適性 | メモリ容量 | 16GB以上 | ― | 16GB未満 | ― |
 | | メモリ不足イベント（2004） | 0件 | 1〜2件 | 3〜9件 | 10件以上 |
+| | メモリ不足イベント（Jetsam, Mac のみ） | 0件 | 1〜2件 | 3〜9件 | 10件以上 |
 | | CPU 速度制限イベント（37） | 0件 | 1〜9件 | 10〜49件 | 50件以上 |
 | | 起動時間（中央値） | 60秒未満 | 60〜119秒 | 120〜179秒 | 180秒以上 |
 | | システムドライブ空き容量 | 20%以上 | 10〜19% | 10%未満 | ― |
@@ -88,13 +111,30 @@ pc-health.exe --out \\fileserver\it\pc-health\results --no-pause
 
 メモリ容量・空き容量・使用時間・パッチ・Windows Update は、D にしません。直せる項目か、古くてもまだ使える項目だからです。
 
-ディスクが複数ある場合は、最も悪い値を採用します（USB 接続・仮想ディスクは対象外）。
+### Mac で使う指標
+
+`pc_health.toml` の `os` で、指標ごとに使う OS を決めています。Mac では標準の 8 指標に加え、`smartctl` で取得できた場合は最大 3 指標を追加で採点します。
+しきい値は表のとおり Windows と共通です。
+
+| 指標 | 取得元 |
+|---|---|
+| ディスク健康状態 | `system_profiler` の S.M.A.R.T. 状態（Verified = Healthy、Failing = Unhealthy。USB メモリなど取り外せるものは対象外） |
+| SSD 摩耗度・ディスク訂正不能エラー・使用時間 | `smartctl` の NVMe 使用率・メディアエラー数・通電時間。取得できた項目だけを採点し、温度は補足に表示 |
+| バッテリー劣化率 | システム設定と同じ「最大容量」（`system_profiler`）。取得できない場合は `ioreg` の満充電容量と設計容量から算出。サイクル数と状態（Good / Check Battery など）は補足に表示 |
+| カーネルパニック | `/Library/Logs/DiagnosticReports`（と `Retired`）の `.panic` ファイル。直近 30 日の件数 |
+| メモリ容量 | `sysctl hw.memsize` |
+| システムドライブ空き容量 | `df -kP /`（APFS コンテナ全体の空き） |
+| メモリ不足イベント（Jetsam） | `/Library/Logs/DiagnosticReports`（と `Retired`）の `JetsamEvent-*.ips`。直近 30 日の件数 |
+| 最終パッチ適用からの日数 | macOS のソフトウェア・アップデート履歴（`/Library/Receipts/InstallHistory.plist`）。macOS 本体の更新だけを数え、XProtect などのデータ更新は除く |
+| OS サポート状況 | macOS のメジャー版が `pc_health.toml` の `[os_support.macos] min_major` 以上ならサポート中 |
+
+ディスクが複数ある場合は、訂正不能エラーは合計し、ほかの指標は最も悪い値を採用します（USB 接続・仮想ディスクは対象外）。
 
 ## 評価基準の変更
 
 `pc_health.toml` を編集すると、しきい値と各段階のランクを変更できます（再ビルド不要）。
 古い形式（`score` / `weights` / `ko_at_least` を使う）の設定ファイルは読み込めません。`--write-config` で新しい形式を書き出してから編集してください。
-内蔵設定を書き出す場合は `pc-health.exe --write-config pc_health.toml` を実行します。
+内蔵設定を書き出す場合は `pc-health.exe --write-config pc_health.toml`（Mac は `pc-health --write-config pc_health.toml`）を実行します。
 
 **OS サポート判定の更新**: `[[os_support.builds]]` に、ビルド番号ごとのサービス終了日を
 Home/Pro と Enterprise/Education に分けて登録しています。新しいバージョンが出たときや
@@ -103,22 +143,26 @@ Home/Pro と Enterprise/Education に分けて登録しています。新しい�
 エディションは `OperatingSystemSKU` が既知のときは SKU で判定し、未知の SKU や取得できないときは OS 名（Caption）で判定します。
 Pro Education と Pro for Workstations は Home/Pro と同じ終了日で判定します。
 
+**macOS のサポート判定の更新**: Apple は現行と直近 2 つのメジャー版にセキュリティ更新を出す慣例です。
+`[os_support.macos] min_major` 以上のメジャー版を「サポート中」とします。2026 年 12 月時点では 27 / 26 / 15 がサポート中なので 15 にしています。
+毎年秋に新しいメジャー版が出たら更新してください。
+
 ## 注意事項
 
-- **管理者権限が必要です**（exe に管理者権限要求のマニフェストを埋め込んでいます）
+- **Windows は管理者権限が必要です**（exe に管理者権限要求のマニフェストを埋め込んでいます）。Mac は管理者アカウントでの通常実行を推奨します
 - 機種によっては **摩耗度・エラー件数・バッテリーのサイクル数** が取得できず「取得不可」になります。
   その指標は採点から除外されます
 - **システムログの保存期間が 30 日に満たない**場合は、画面の「注意」に表示されます。
   件数が少なめに出るため、グループポリシーなどでシステムログの最大サイズを大きくすることをおすすめします
 - **予期しない再起動（41）** は、電源ボタン長押しでの強制終了でも記録されます
-- **最終パッチ適用日** は `Win32_QuickFixEngineering`（`Get-HotFix` と同じ情報）から取得しています
-- コード署名をしていないため、SmartScreen やウイルス対策ソフトが警告する場合があります。
+- **Windows の最終パッチ適用日** は `Win32_QuickFixEngineering`（`Get-HotFix` と同じ情報）から取得しています
+- Windows 版はコード署名をしていないため、SmartScreen やウイルス対策ソフトが警告する場合があります。
   社内配布の際は除外設定やコード署名を検討してください
 
 ## リリース手順（開発者向け）
 
-1. `Cargo.toml` の `version` を更新して `main` に push する（例: `0.1.0` → `0.2.0`）
-2. GitHub Actions が Windows 上でテスト・ビルドし、`v0.2.0` のリリースを作成して zip を添付します
+1. `Cargo.toml` の `version` を更新し、`cargo check` で更新した `Cargo.lock` も一緒に `main` に push する（例: `0.1.0` → `0.2.0`）
+2. GitHub Actions が Windows と macOS 上でテスト・ビルドし、`v0.2.0` のリリースを作成して 2 つの zip を添付します
    （同じバージョンのリリースが既にあれば何もしません。Actions 画面から手動実行も可能です）
 
 ## ソースからのビルド
@@ -127,7 +171,7 @@ Windows 上で Rust（MSVC ツールチェーン）をインストールし、�
 ```
 cargo build --release
 ```
-`target\release\pc-health.exe` が生成されます。採点ロジックのテストは `cargo test` で実行できます。
+`target\release\pc-health.exe` が生成されます。Mac では Rust をインストールして同じ `cargo build --release` を実行すると、`target/release/pc-health` が生成されます。採点ロジックのテストは `cargo test` で実行できます。
 
 ### ソース構成
 
@@ -135,6 +179,7 @@ cargo build --release
 |---|---|
 | `config/pc_health.toml` | 評価設定（exe に埋め込み） |
 | `src/collect/wmi_data.rs` | WMI からの収集（端末情報・ディスク・バッテリー・メモリ・安定性指数・パッチ） |
+| `src/collect/macos.rs` | macOS からの収集（`system_profiler`・`sw_vers`・`sysctl`・`df`・アップデート履歴・診断レポート） |
 | `src/collect/events.rs` | イベントログの集計・起動時間の取得 |
 | `src/facts.rs` | 収集データ → 評価値への変換、OS サポート判定 |
 | `src/scoring.rs` | 採点・ランク判定 |

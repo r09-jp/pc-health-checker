@@ -1,6 +1,6 @@
 //! 収集した生データと、評価用の値への変換（OS に依存しない部分）
 
-use crate::config::OsSupportConfig;
+use crate::config::{Os, OsSupportConfig};
 use chrono::NaiveDate;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -19,6 +19,9 @@ pub struct DiskInfo {
     pub temperature_max: Option<f64>,
     pub read_errors_uncorrected: Option<f64>,
     pub write_errors_uncorrected: Option<f64>,
+    /// NVMe の訂正不能エラー総数。読み書き別の件数がない場合に使用
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media_errors: Option<f64>,
     pub power_on_hours: Option<f64>,
 }
 
@@ -28,6 +31,10 @@ pub struct BatteryInfo {
     pub design_mwh: Option<f64>,
     pub full_charge_mwh: Option<f64>,
     pub cycle_count: Option<f64>,
+    /// macOS の「最大容量」（%）。取れたときは mWh の比より優先する
+    pub max_capacity_pct: Option<f64>,
+    /// macOS のバッテリー状態（Good / Check Battery など）
+    pub condition: Option<String>,
     pub source: String,
 }
 
@@ -36,6 +43,7 @@ pub struct Facts {
     pub collected_at: String,
     pub tool_version: String,
     pub is_admin: bool,
+    pub os: Os,
     pub hostname: String,
     pub manufacturer: Option<String>,
     pub model: Option<String>,
@@ -43,6 +51,8 @@ pub struct Facts {
     pub os_caption: Option<String>,
     pub os_build: Option<u32>,
     pub os_is_enterprise: bool,
+    /// macOS のメジャー版（27.2.1 なら 27）
+    pub macos_major: Option<u32>,
     pub period_days: u32,
     /// システムログに残っている最古のイベントからの日数
     pub system_log_coverage_days: Option<f64>,
@@ -225,7 +235,7 @@ impl Facts {
             .iter()
             .filter_map(
                 |d| match (d.read_errors_uncorrected, d.write_errors_uncorrected) {
-                    (None, None) => None,
+                    (None, None) => d.media_errors,
                     (r, w) => Some(r.unwrap_or(0.0) + w.unwrap_or(0.0)),
                 },
             )
@@ -250,6 +260,8 @@ impl Facts {
             "cpu_throttle",
             "memory_exhaustion",
             "wu_failures",
+            "kernel_panic",
+            "jetsam_events",
         ] {
             v.insert(
                 key.into(),
@@ -260,8 +272,15 @@ impl Facts {
         v.insert("stability_index".into(), self.stability_index);
 
         let battery = if self.battery.present {
-            match (self.battery.full_charge_mwh, self.battery.design_mwh) {
-                (Some(f), Some(d)) if d > 0.0 && f > 0.0 => Some((f / d * 1000.0).round() / 10.0),
+            match (
+                self.battery.max_capacity_pct,
+                self.battery.full_charge_mwh,
+                self.battery.design_mwh,
+            ) {
+                (Some(p), _, _) => Some((p * 10.0).round() / 10.0),
+                (None, Some(f), Some(d)) if d > 0.0 && f > 0.0 => {
+                    Some((f / d * 1000.0).round() / 10.0)
+                }
                 _ => None,
             }
         } else {
@@ -289,6 +308,10 @@ impl Facts {
             "os_supported".into(),
             self.os_build
                 .and_then(|b| os_supported(os_cfg, b, self.os_is_enterprise, today))
+                .or_else(|| {
+                    let major = self.macos_major?;
+                    Some(major >= os_cfg.macos.as_ref()?.min_major)
+                })
                 .map(|s| if s { 1.0 } else { 0.0 }),
         );
         v
@@ -302,6 +325,7 @@ fn max_opt(it: impl Iterator<Item = Option<f64>>) -> Option<f64> {
 
 /// Win32_QuickFixEngineering.InstalledOn の文字列を日付に変換する
 /// 形式は環境により "11/12/2026" "2026/11/12" "20261112" や 16 進の FILETIME がある
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn parse_installed_on(s: &str) -> Option<NaiveDate> {
     let s = s.trim();
     if s.is_empty() {
@@ -513,6 +537,7 @@ mod tests {
     fn pro_education_uses_consumer_end() {
         // 設定ファイルの終了日に依存しないよう、終了日を明示した設定で確認する
         let cfg = OsSupportConfig {
+            macos: None,
             unknown_newer_build_is_supported: false,
             builds: vec![crate::config::OsBuild {
                 build: 26100,
@@ -578,23 +603,25 @@ mod tests {
     #[test]
     fn values_from_facts() {
         let cfg = Config::default_embedded();
-        let mut f = Facts::default();
-        f.disks = vec![
-            DiskInfo {
-                health_status: Some(0),
-                wear: Some(12.0),
-                power_on_hours: Some(8000.0),
-                read_errors_uncorrected: Some(0.0),
-                ..Default::default()
-            },
-            DiskInfo {
-                health_status: Some(1),
-                wear: Some(30.0),
-                power_on_hours: Some(100.0),
-                write_errors_uncorrected: Some(2.0),
-                ..Default::default()
-            },
-        ];
+        let mut f = Facts {
+            disks: vec![
+                DiskInfo {
+                    health_status: Some(0),
+                    wear: Some(12.0),
+                    power_on_hours: Some(8000.0),
+                    read_errors_uncorrected: Some(0.0),
+                    ..Default::default()
+                },
+                DiskInfo {
+                    health_status: Some(1),
+                    wear: Some(30.0),
+                    power_on_hours: Some(100.0),
+                    write_errors_uncorrected: Some(2.0),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
         f.battery = BatteryInfo {
             present: true,
             design_mwh: Some(50000.0),
@@ -629,5 +656,60 @@ mod tests {
         let f = Facts::default();
         let v = f.to_values(&cfg.os_support, d("2026-11-27"));
         assert_eq!(v["battery_health"], None);
+    }
+
+    #[test]
+    fn battery_uses_max_capacity_pct_first() {
+        let cfg = Config::default_embedded();
+        let f = Facts {
+            battery: BatteryInfo {
+                present: true,
+                max_capacity_pct: Some(77.04),
+                design_mwh: Some(50000.0),
+                full_charge_mwh: Some(42000.0),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let v = f.to_values(&cfg.os_support, d("2026-11-27"));
+        assert_eq!(v["battery_health"], Some(77.0));
+    }
+
+    #[test]
+    fn macos_support_by_major() {
+        let cfg = Config::default_embedded();
+        let f = |major| Facts {
+            macos_major: major,
+            ..Default::default()
+        };
+        let t = d("2026-12-04");
+        assert_eq!(
+            f(Some(27)).to_values(&cfg.os_support, t)["os_supported"],
+            Some(1.0)
+        );
+        assert_eq!(
+            f(Some(15)).to_values(&cfg.os_support, t)["os_supported"],
+            Some(1.0)
+        );
+        assert_eq!(
+            f(Some(14)).to_values(&cfg.os_support, t)["os_supported"],
+            Some(0.0)
+        );
+        assert_eq!(f(None).to_values(&cfg.os_support, t)["os_supported"], None);
+        // macos の設定がなければ判定しない
+        let mut no_mac = cfg.os_support.clone();
+        no_mac.macos = None;
+        assert_eq!(f(Some(27)).to_values(&no_mac, t)["os_supported"], None);
+    }
+
+    #[test]
+    fn mac_event_counts_become_values() {
+        let cfg = Config::default_embedded();
+        let mut f = Facts::default();
+        f.events.insert("kernel_panic".into(), Some(2));
+        f.events.insert("jetsam_events".into(), Some(0));
+        let v = f.to_values(&cfg.os_support, d("2026-11-27"));
+        assert_eq!(v["kernel_panic"], Some(2.0));
+        assert_eq!(v["jetsam_events"], Some(0.0));
     }
 }

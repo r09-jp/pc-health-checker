@@ -1,5 +1,7 @@
 //! イベントログの集計（wevtapi）
 
+#![cfg_attr(not(windows), allow(dead_code))]
+
 #[cfg(windows)]
 use std::ffi::c_void;
 #[cfg(windows)]
@@ -261,12 +263,12 @@ pub fn boot_times(period_days: u32) -> Result<Vec<f64>, String> {
     .map_err(|e| e.message().to_string())?;
     let mut out = Vec::new();
     for_each_event(&rs, None, |h| {
-        if let Some(xml) = render_xml(h) {
-            if let Some(v) = extract_data(&xml, "BootTime").and_then(|s| s.parse::<f64>().ok()) {
-                if v > 0.0 {
-                    out.push(v / 1000.0);
-                }
-            }
+        if let Some(xml) = render_xml(h)
+            && let Some(v) = extract_data(&xml, "BootTime").and_then(|s| s.parse::<f64>().ok())
+            && v.is_finite()
+            && v > 0.0
+        {
+            out.push(v / 1000.0);
         }
     });
     Ok(out)

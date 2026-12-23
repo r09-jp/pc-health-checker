@@ -1,6 +1,6 @@
 //! 結果の表示とファイル出力
 
-use crate::config::{CATEGORIES, Config, Grade};
+use crate::config::{CATEGORIES, Config, Grade, Os};
 use crate::facts::Facts;
 use crate::scoring::{Evaluation, grade_str};
 use serde::Serialize;
@@ -69,16 +69,19 @@ pub fn render_console(cfg: &Config, f: &Facts, e: &Evaluation) -> String {
         .and_then(|b| cfg.os_support.builds.iter().find(|x| x.build == b))
         .map(|x| format!(" {}", x.version))
         .unwrap_or_default();
+    let enterprise = if f.os_is_enterprise {
+        " [Enterprise/Education]"
+    } else {
+        ""
+    };
+    let build = f
+        .os_build
+        .map(|b| format!(" (ビルド {b}{ver})"))
+        .unwrap_or_default();
     let _ = writeln!(
         o,
-        " OS       : {} (ビルド {}{ver}){}",
+        " OS       : {}{build}{enterprise}",
         f.os_caption.as_deref().unwrap_or("-"),
-        f.os_build.map_or("-".to_string(), |b| b.to_string()),
-        if f.os_is_enterprise {
-            " [Enterprise/Education]"
-        } else {
-            ""
-        }
     );
     let when: String = f
         .collected_at
@@ -130,36 +133,52 @@ pub fn render_console(cfg: &Config, f: &Facts, e: &Evaluation) -> String {
     let _ = writeln!(o, "{thin}");
     let _ = writeln!(o, " [補足]");
     for d in &f.disks {
+        let temp = if f.os == Os::Windows {
+            format!(
+                " 温度 {}℃ 最高 {}℃",
+                d.temperature.map_or("-".into(), |v| format!("{v:.0}")),
+                d.temperature_max.map_or("-".into(), |v| format!("{v:.0}")),
+            )
+        } else {
+            d.temperature
+                .map_or_else(String::new, |v| format!(" 温度 {v:.0}℃"))
+        };
         let _ = writeln!(
             o,
-            "   ディスク: {} ({} / {} / {}GB) 温度 {}℃ 最高 {}℃",
+            "   ディスク: {} ({} / {} / {}GB){temp}",
             d.name,
             d.media_type,
             d.bus_type,
             d.size_gb.map_or("-".into(), |v| format!("{v:.0}")),
-            d.temperature.map_or("-".into(), |v| format!("{v:.0}")),
-            d.temperature_max.map_or("-".into(), |v| format!("{v:.0}")),
         );
     }
     if f.battery.present {
-        let _ = writeln!(
-            o,
-            "   バッテリー: 設計 {} mWh / 満充電 {} mWh / サイクル {} （取得元: {}）",
-            f.battery
-                .design_mwh
-                .map_or("-".into(), |v| format!("{v:.0}")),
-            f.battery
-                .full_charge_mwh
-                .map_or("-".into(), |v| format!("{v:.0}")),
-            f.battery
-                .cycle_count
-                .map_or("-".into(), |v| format!("{v:.0}")),
-            if f.battery.source.is_empty() {
-                "-"
-            } else {
-                &f.battery.source
-            }
-        );
+        let source = if f.battery.source.is_empty() {
+            "-"
+        } else {
+            &f.battery.source
+        };
+        let n = |v: Option<f64>| v.map_or("-".into(), |v| format!("{v:.0}"));
+        if f.os == Os::Macos {
+            let pct = f
+                .battery
+                .max_capacity_pct
+                .map_or_else(|| "取得不可".into(), |v| format!("{v}%"));
+            let _ = writeln!(
+                o,
+                "   バッテリー: 最大容量 {pct} / サイクル {} / 状態 {} （取得元: {source}）",
+                n(f.battery.cycle_count),
+                f.battery.condition.as_deref().unwrap_or("-"),
+            );
+        } else {
+            let _ = writeln!(
+                o,
+                "   バッテリー: 設計 {} mWh / 満充電 {} mWh / サイクル {} （取得元: {source}）",
+                n(f.battery.design_mwh),
+                n(f.battery.full_charge_mwh),
+                n(f.battery.cycle_count),
+            );
+        }
     } else {
         let _ = writeln!(o, "   バッテリー: なし（評価から除外）");
     }
@@ -171,13 +190,16 @@ pub fn render_console(cfg: &Config, f: &Facts, e: &Evaluation) -> String {
             f.last_patch_kb.as_deref().unwrap_or("-")
         );
     }
-    if let Some(n) = f.events.get("unexpected_stop_6008").copied().flatten() {
-        let _ = writeln!(o, "   予期しない停止(6008): {n} 件（参考値・採点対象外）");
+    // 以下は Windows のイベントログに関する項目
+    if f.os == Os::Windows {
+        if let Some(n) = f.events.get("unexpected_stop_6008").copied().flatten() {
+            let _ = writeln!(o, "   予期しない停止(6008): {n} 件（参考値・採点対象外）");
+        }
+        if let Some(d) = f.system_log_coverage_days {
+            let _ = writeln!(o, "   システムログ保存期間: 約 {d:.0} 日分");
+        }
+        let _ = writeln!(o, "   起動記録: {} 件", f.boot_times_sec.len());
     }
-    if let Some(d) = f.system_log_coverage_days {
-        let _ = writeln!(o, "   システムログ保存期間: 約 {d:.0} 日分");
-    }
-    let _ = writeln!(o, "   起動記録: {} 件", f.boot_times_sec.len());
 
     if !f.warnings.is_empty() {
         let _ = writeln!(o, "{thin}");
@@ -307,21 +329,32 @@ pub fn write_files(
         .join(",");
 
     // 既存ファイルと列構成が違う（設定を変えた）場合は別ファイルにする
+    let stem = match f.os {
+        Os::Windows => "summary",
+        Os::Macos => "summary_mac",
+    };
     let mut n = 0;
     let csv_path = loop {
         let p = if n == 0 {
-            dir.join("summary.csv")
+            dir.join(format!("{stem}.csv"))
         } else {
-            dir.join(format!("summary_{n}.csv"))
+            dir.join(format!("{stem}_{n}.csv"))
         };
-        match std::fs::read(&p) {
-            Err(_) => break p,
-            Ok(bytes) => {
-                let text = String::from_utf8_lossy(
-                    bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes),
-                )
-                .into_owned();
-                if text.lines().next() == Some(header.as_str()) {
+        match std::fs::File::open(&p) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => break p,
+            Err(e) => return Err(format!("{} を開けません: {e}", p.display())),
+            Ok(file) => {
+                use std::io::BufRead;
+                let mut first = Vec::new();
+                std::io::BufReader::new(file)
+                    .read_until(b'\n', &mut first)
+                    .map_err(|e| format!("{} の見出しを読めません: {e}", p.display()))?;
+                if String::from_utf8_lossy(&first)
+                    .trim_start_matches('\u{feff}')
+                    .lines()
+                    .next()
+                    == Some(header.as_str())
+                {
                     break p;
                 }
             }
@@ -494,10 +527,39 @@ mod tests {
     }
 
     #[test]
+    fn csv_separates_platforms_and_changed_headers() {
+        let dir = temp_dir("platform_csv");
+        let today = chrono::Local::now().date_naive();
+        let save = |os, change_header| {
+            let mut cfg = Config::default_embedded();
+            cfg.retain_os(os);
+            if change_header {
+                cfg.metrics.pop();
+            }
+            let f = Facts {
+                os,
+                ..Default::default()
+            };
+            let e = evaluate(&cfg, &f.to_values(&cfg.os_support, today));
+            let w = write_files(&dir, &cfg, "embedded", &f, &e, today).unwrap();
+            assert_eq!(csv_header(&cfg).len(), csv_row(&f, &e).len());
+            w.csv
+        };
+        assert_eq!(save(Os::Macos, false), dir.join("summary_mac.csv"));
+        assert_eq!(save(Os::Windows, false), dir.join("summary.csv"));
+        assert_eq!(save(Os::Macos, true), dir.join("summary_mac_1.csv"));
+        let csv = save(Os::Macos, false);
+        assert_eq!(std::fs::read_to_string(csv).unwrap().lines().count(), 3);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn writes_files_and_appends() {
         let cfg = Config::default_embedded();
-        let mut f = Facts::default();
-        f.hostname = "TEST-PC".into();
+        let f = Facts {
+            hostname: "TEST-PC".into(),
+            ..Default::default()
+        };
         let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 27).unwrap();
         let e = evaluate(&cfg, &f.to_values(&cfg.os_support, today));
         let dir = temp_dir("writes_files_and_appends");
@@ -561,6 +623,7 @@ mod sample {
             full_charge_mwh: Some(41500.0),
             cycle_count: Some(412.0),
             source: "WMI".into(),
+            ..Default::default()
         };
         for (k, n) in [
             ("disk_events", 0),
@@ -581,5 +644,36 @@ mod sample {
         let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 27).unwrap();
         let e = evaluate(&cfg, &f.to_values(&cfg.os_support, today));
         println!("{}", render_console(&cfg, &f, &e));
+    }
+
+    #[test]
+    fn macos_console_has_no_windows_lines() {
+        let mut cfg = Config::default_embedded();
+        cfg.retain_os(Os::Macos);
+        let mut f = Facts {
+            os: Os::Macos,
+            os_caption: Some("macOS 27.2.1 (26B131)".into()),
+            ..Default::default()
+        };
+        f.battery = BatteryInfo {
+            present: true,
+            max_capacity_pct: Some(77.0),
+            cycle_count: Some(1146.0),
+            condition: Some("Check Battery".into()),
+            source: "system_profiler".into(),
+            ..Default::default()
+        };
+        f.events.insert("unexpected_stop_6008".into(), Some(2));
+        let e = evaluate(
+            &cfg,
+            &f.to_values(&cfg.os_support, chrono::Local::now().date_naive()),
+        );
+        let text = render_console(&cfg, &f, &e);
+        assert!(text.contains(" OS       : macOS 27.2.1 (26B131)\n"));
+        assert!(text.contains("最大容量 77% / サイクル 1146 / 状態 Check Battery"));
+        assert!(text.contains("カーネルパニック"));
+        assert!(!text.contains("起動記録"));
+        assert!(!text.contains("6008"));
+        assert!(!text.contains("BSOD"));
     }
 }
