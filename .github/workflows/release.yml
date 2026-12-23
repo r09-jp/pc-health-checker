@@ -91,7 +91,8 @@ jobs:
             target/x86_64-apple-darwin/release/pc-health \
             target/aarch64-apple-darwin/release/pc-health
           chmod +x pc-health
-          lipo -verify_arch arm64 x86_64 pc-health
+          lipo -archs pc-health | grep -w arm64
+          lipo -archs pc-health | grep -w x86_64
           codesign --force --sign - pc-health
           codesign --verify --strict --all-architectures pc-health
 
