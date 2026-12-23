@@ -213,6 +213,9 @@ mod tests {
         mac.sort();
         let mut want = vec![
             "disk_health",
+            "disk_wear",
+            "disk_uncorrected_errors",
+            "power_on_hours",
             "battery_health",
             "memory_gb",
             "system_free_pct",

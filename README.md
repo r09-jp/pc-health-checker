@@ -31,13 +31,14 @@ OS に合わせた zip をダウンロードして展開してください。
 3. 数秒で結果が表示され、`results` フォルダに保存されます
 
 > **初回実行時の警告について**
-> 署名していないため、「開けません」と表示されます。
+> Mac 版はアドホック署名のみで、Developer ID 署名・公証はしていません。「開けません」と表示される場合があります。
 > 「システム設定」→「プライバシーとセキュリティ」を開き、下の方にある `pc-health` の「このまま開く」を押してください。
-> ターミナルで `xattr -d com.apple.quarantine pc-health` を実行してもかまいません。
 
-管理者アカウントでログインして実行してください。
-カーネルパニックと Jetsam の記録（`/Library/Logs/DiagnosticReports`）は、管理者しか読めないためです。
-標準ユーザーの場合は、ターミナルで `sudo ./pc-health` と実行してください。
+管理者アカウントでの通常実行を推奨します。診断レポートを読めない場合は、カーネルパニックと Jetsam を採点から除き、画面に注意を表示します。
+
+SSD の詳細も調べたい場合は、Homebrew で `brew install smartmontools` を実行してから起動してください。
+`/opt/homebrew/sbin` または `/usr/local/sbin` にある `smartctl` を自動で使います。
+`sudo` などで root として実行した場合は Homebrew のコマンドを使いません。
 
 ### オプション
 
@@ -62,9 +63,9 @@ pc-health.exe --out \\fileserver\it\pc-health\results --no-pause
   `PF3ABCDE_20261203_2.json`、`_3.json` … と番号を付けます。
   シリアル番号を取得できない端末（BIOS に定型文しか入っていない場合など）は、
   シリアル番号の代わりに端末名を使います。このときは画面の「注意」にも理由を表示します。
-- **`results/summary.csv`**: 1 回の実行につき 1 行追記（Excel でそのまま開けます）。
+- **Windows は `results/summary.csv`、Mac は `results/summary_mac.csv`**: 1 回の実行につき 1 行追記（Excel でそのまま開けます）。
   台帳との突き合わせ用に、シリアル番号・機種も出力します。
-  設定を変えて列構成が変わった場合は `summary_1.csv` などの別ファイルに出力します。
+  設定を変えて列構成が変わった場合は `summary_1.csv`、`summary_mac_1.csv` などの別ファイルに出力します。
 
 終了コード: 0 = 正常、1 = 設定エラーまたはファイル保存失敗、2 = 引数エラー
 
@@ -112,13 +113,14 @@ pc-health.exe --out \\fileserver\it\pc-health\results --no-pause
 
 ### Mac で使う指標
 
-`pc_health.toml` の `os` で、指標ごとに使う OS を決めています。Mac では次の 8 指標を使います。
+`pc_health.toml` の `os` で、指標ごとに使う OS を決めています。Mac では標準の 8 指標に加え、`smartctl` で取得できた場合は最大 3 指標を追加で採点します。
 しきい値は表のとおり Windows と共通です。
 
 | 指標 | 取得元 |
 |---|---|
 | ディスク健康状態 | `system_profiler` の S.M.A.R.T. 状態（Verified = Healthy、Failing = Unhealthy。USB メモリなど取り外せるものは対象外） |
-| バッテリー劣化率 | システム設定と同じ「最大容量」（`system_profiler`）。サイクル数と状態（Good / Check Battery など）は補足に表示 |
+| SSD 摩耗度・ディスク訂正不能エラー・使用時間 | `smartctl` の NVMe 使用率・メディアエラー数・通電時間。取得できた項目だけを採点し、温度は補足に表示 |
+| バッテリー劣化率 | システム設定と同じ「最大容量」（`system_profiler`）。取得できない場合は `ioreg` の満充電容量と設計容量から算出。サイクル数と状態（Good / Check Battery など）は補足に表示 |
 | カーネルパニック | `/Library/Logs/DiagnosticReports`（と `Retired`）の `.panic` ファイル。直近 30 日の件数 |
 | メモリ容量 | `sysctl hw.memsize` |
 | システムドライブ空き容量 | `df -kP /`（APFS コンテナ全体の空き） |
@@ -126,7 +128,7 @@ pc-health.exe --out \\fileserver\it\pc-health\results --no-pause
 | 最終パッチ適用からの日数 | macOS のソフトウェア・アップデート履歴（`/Library/Receipts/InstallHistory.plist`）。macOS 本体の更新だけを数え、XProtect などのデータ更新は除く |
 | OS サポート状況 | macOS のメジャー版が `pc_health.toml` の `[os_support.macos] min_major` 以上ならサポート中 |
 
-ディスクが複数ある場合は、最も悪い値を採用します（USB 接続・仮想ディスクは対象外）。
+ディスクが複数ある場合は、訂正不能エラーは合計し、ほかの指標は最も悪い値を採用します（USB 接続・仮想ディスクは対象外）。
 
 ## 評価基準の変更
 
@@ -147,19 +149,19 @@ Pro Education と Pro for Workstations は Home/Pro と同じ終了日で判定�
 
 ## 注意事項
 
-- **Windows は管理者権限が必要です**（exe に管理者権限要求のマニフェストを埋め込んでいます）。Mac は管理者アカウントで実行してください（標準ユーザーでは `sudo` が必要です）
+- **Windows は管理者権限が必要です**（exe に管理者権限要求のマニフェストを埋め込んでいます）。Mac は管理者アカウントでの通常実行を推奨します
 - 機種によっては **摩耗度・エラー件数・バッテリーのサイクル数** が取得できず「取得不可」になります。
   その指標は採点から除外されます
 - **システムログの保存期間が 30 日に満たない**場合は、画面の「注意」に表示されます。
   件数が少なめに出るため、グループポリシーなどでシステムログの最大サイズを大きくすることをおすすめします
 - **予期しない再起動（41）** は、電源ボタン長押しでの強制終了でも記録されます
-- **最終パッチ適用日** は `Win32_QuickFixEngineering`（`Get-HotFix` と同じ情報）から取得しています
-- コード署名をしていないため、SmartScreen やウイルス対策ソフトが警告する場合があります。
+- **Windows の最終パッチ適用日** は `Win32_QuickFixEngineering`（`Get-HotFix` と同じ情報）から取得しています
+- Windows 版はコード署名をしていないため、SmartScreen やウイルス対策ソフトが警告する場合があります。
   社内配布の際は除外設定やコード署名を検討してください
 
 ## リリース手順（開発者向け）
 
-1. `Cargo.toml` の `version` を更新して `main` に push する（例: `0.1.0` → `0.2.0`）
+1. `Cargo.toml` の `version` を更新し、`cargo check` で更新した `Cargo.lock` も一緒に `main` に push する（例: `0.1.0` → `0.2.0`）
 2. GitHub Actions が Windows と macOS 上でテスト・ビルドし、`v0.2.0` のリリースを作成して 2 つの zip を添付します
    （同じバージョンのリリースが既にあれば何もしません。Actions 画面から手動実行も可能です）
 

@@ -19,6 +19,9 @@ pub struct DiskInfo {
     pub temperature_max: Option<f64>,
     pub read_errors_uncorrected: Option<f64>,
     pub write_errors_uncorrected: Option<f64>,
+    /// NVMe の訂正不能エラー総数。読み書き別の件数がない場合に使用
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media_errors: Option<f64>,
     pub power_on_hours: Option<f64>,
 }
 
@@ -232,7 +235,7 @@ impl Facts {
             .iter()
             .filter_map(
                 |d| match (d.read_errors_uncorrected, d.write_errors_uncorrected) {
-                    (None, None) => None,
+                    (None, None) => d.media_errors,
                     (r, w) => Some(r.unwrap_or(0.0) + w.unwrap_or(0.0)),
                 },
             )
@@ -600,23 +603,25 @@ mod tests {
     #[test]
     fn values_from_facts() {
         let cfg = Config::default_embedded();
-        let mut f = Facts::default();
-        f.disks = vec![
-            DiskInfo {
-                health_status: Some(0),
-                wear: Some(12.0),
-                power_on_hours: Some(8000.0),
-                read_errors_uncorrected: Some(0.0),
-                ..Default::default()
-            },
-            DiskInfo {
-                health_status: Some(1),
-                wear: Some(30.0),
-                power_on_hours: Some(100.0),
-                write_errors_uncorrected: Some(2.0),
-                ..Default::default()
-            },
-        ];
+        let mut f = Facts {
+            disks: vec![
+                DiskInfo {
+                    health_status: Some(0),
+                    wear: Some(12.0),
+                    power_on_hours: Some(8000.0),
+                    read_errors_uncorrected: Some(0.0),
+                    ..Default::default()
+                },
+                DiskInfo {
+                    health_status: Some(1),
+                    wear: Some(30.0),
+                    power_on_hours: Some(100.0),
+                    write_errors_uncorrected: Some(2.0),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
         f.battery = BatteryInfo {
             present: true,
             design_mwh: Some(50000.0),

@@ -41,7 +41,12 @@ pub fn parse_hardware(root: &Value) -> Option<Hardware> {
 
 /// 「77%」のような文字列から数値を取り出す
 fn parse_percent(s: &str) -> Option<f64> {
-    s.trim().trim_end_matches('%').trim().parse().ok()
+    s.trim()
+        .trim_end_matches('%')
+        .trim()
+        .parse()
+        .ok()
+        .filter(|v| (0.0..=100.0).contains(v))
 }
 
 /// バッテリー情報。`sppower_battery_health_info` を持つ項目がなければ、バッテリーなし
@@ -73,8 +78,63 @@ pub fn parse_battery(root: &Value) -> BatteryInfo {
     }
 }
 
+/// システム設定の最大容量がない機種だけ、同じ単位の容量から比率を求める。
+fn supplement_battery(b: &mut BatteryInfo, text: &str) {
+    if b.max_capacity_pct.is_some() || text.contains("\"BatteryInstalled\" = No") {
+        return;
+    }
+    let number = |key: &str| {
+        let prefix = format!("\"{key}\" = ");
+        text.lines().find_map(|line| {
+            line.trim_start_matches([' ', '|', '\t'])
+                .strip_prefix(&prefix)?
+                .trim()
+                .parse::<u32>()
+                .ok()
+                .map(f64::from)
+        })
+    };
+    // MaxCapacity が百分率（100 など）の場合は設計容量と比較できない。
+    let full =
+        number("AppleRawMaxCapacity").or_else(|| number("MaxCapacity").filter(|n| *n > 100.0));
+    if let (Some(full), Some(design)) = (
+        full.filter(|n| *n > 0.0),
+        number("DesignCapacity").filter(|n| *n > 0.0),
+    ) {
+        b.present = true;
+        b.max_capacity_pct = Some(round1(100.0 * full / design));
+        b.cycle_count = b.cycle_count.or_else(|| number("CycleCount"));
+        b.source = "ioreg".into();
+    }
+}
+
+fn disk_id(item: &Value) -> Option<&str> {
+    let id = item.get("bsd_name")?.as_str()?;
+    let digits = id.strip_prefix("disk")?;
+    (!digits.is_empty() && digits.bytes().all(|c| c.is_ascii_digit())).then_some(id)
+}
+
+/// smartctl は異常を検出したときも非ゼロで終了するため JSON の内容で判定する。
+fn apply_smart(disk: &mut DiskInfo, data: &Value) -> bool {
+    let nvme = &data["nvme_smart_health_information_log"];
+    let counter = |v: &Value| v.as_u64().map(|n| n as f64);
+    disk.wear = counter(&nvme["percentage_used"]);
+    disk.media_errors = counter(&nvme["media_errors"]);
+    disk.power_on_hours =
+        counter(&nvme["power_on_hours"]).or_else(|| counter(&data["power_on_time"]["hours"]));
+    disk.temperature = data["temperature"]["current"]
+        .as_f64()
+        .or_else(|| nvme["temperature"].as_f64());
+    match data["smart_status"]["passed"].as_bool() {
+        Some(false) => disk.health_status = Some(2),
+        Some(true) if disk.health_status.is_none() => disk.health_status = Some(0),
+        _ => {}
+    }
+    disk.wear.is_some() || disk.media_errors.is_some() || disk.power_on_hours.is_some()
+}
+
 /// 内蔵ディスク（NVMe と SATA）。USB メモリなど取り外せるものは除く
-pub fn parse_disks(root: &Value) -> Vec<DiskInfo> {
+fn parse_disks(root: &Value, mut enrich: impl FnMut(Option<&str>, &mut DiskInfo)) -> Vec<DiskInfo> {
     let mut disks = Vec::new();
     for (section, bus) in [("SPNVMeDataType", "NVMe"), ("SPSerialATADataType", "SATA")] {
         let controllers = root.get(section).and_then(Value::as_array);
@@ -88,25 +148,33 @@ pub fn parse_disks(root: &Value) -> Vec<DiskInfo> {
             if yes("removable_media") || yes("detachable_drive") {
                 continue;
             }
-            disks.push(DiskInfo {
+            let mut disk = DiskInfo {
                 name: item
                     .get("_name")
                     .and_then(Value::as_str)
                     .unwrap_or("-")
                     .to_string(),
-                media_type: "SSD".into(),
+                media_type: match item.get("medium_type").and_then(Value::as_str) {
+                    Some("rotational") => "HDD",
+                    Some("ssd") => "SSD",
+                    _ if bus == "NVMe" => "SSD",
+                    _ => "不明",
+                }
+                .into(),
                 bus_type: bus.into(),
                 size_gb: item
                     .get("size_in_bytes")
                     .and_then(Value::as_f64)
                     .map(|b| round1(b / 1e9)),
                 health_status: match item.get("smart_status").and_then(Value::as_str) {
-                    Some("Verified") => Some(0),
-                    Some("Failing") => Some(2),
+                    Some(s) if s.eq_ignore_ascii_case("verified") => Some(0),
+                    Some(s) if s.eq_ignore_ascii_case("failing") => Some(2),
                     _ => None,
                 },
                 ..Default::default()
-            });
+            };
+            enrich(disk_id(item), &mut disk);
+            disks.push(disk);
         }
     }
     disks
@@ -207,12 +275,14 @@ pub struct ReportCounts {
 /// Apple Silicon では 1 回のパニックで panic-base-<日時>.panic と panic-full-<日時>.panic の
 /// 2 つが残ることがあるので、日時の部分が同じものは 1 件として数える
 pub fn count_reports(files: &[ReportFile], now: DateTime<Utc>, period_days: u32) -> ReportCounts {
-    let since = now - Duration::days(period_days as i64);
+    let since = now
+        .checked_sub_signed(Duration::days(period_days as i64))
+        .unwrap_or(DateTime::<Utc>::MIN_UTC);
     let mut panics = std::collections::BTreeSet::new();
     let mut jetsam = 0;
     for name in files
         .iter()
-        .filter(|f| f.modified >= since)
+        .filter(|f| f.modified >= since && f.modified <= now)
         .map(|f| f.name.as_str())
     {
         if name.ends_with(".panic") {
@@ -266,7 +336,8 @@ pub fn hostname() -> String {
 
 #[cfg(target_os = "macos")]
 pub fn is_root() -> bool {
-    run("id", &["-u"]).is_ok_and(|s| s.trim() == "0")
+    // UID を確認できない場合も外部ツールの実行を控える。
+    !run("/usr/bin/id", &["-u"]).is_ok_and(|s| s.trim().parse::<u32>().is_ok_and(|uid| uid != 0))
 }
 
 /// 機種・シリアル・ディスク・バッテリー（system_profiler を 1 回だけ呼ぶ）
@@ -296,18 +367,53 @@ pub fn collect_hardware(f: &mut Facts) {
     match parse_hardware(&root) {
         Some(hw) => {
             f.serial = hw.serial;
+            if f.serial.is_none() {
+                f.warnings.push(
+                    "シリアル番号を取得できませんでした。ファイル名には端末名を使います".into(),
+                );
+            }
             f.model = hw.model;
         }
         None => f
             .warnings
             .push("機種とシリアル番号を取得できませんでした".into()),
     }
-    f.disks = parse_disks(&root);
+    // Homebrew 配下のコマンドを root 権限では実行しない。
+    let smartctl = ["/opt/homebrew/sbin/smartctl", "/usr/local/sbin/smartctl"]
+        .into_iter()
+        .find(|path| std::path::Path::new(path).is_file());
+    f.disks = parse_disks(&root, |id, disk| {
+        let Some(tool) = smartctl.filter(|_| !f.is_admin) else {
+            return;
+        };
+        let data = id
+            .and_then(|id| {
+                std::process::Command::new(tool)
+                    .args(["-a", "-j", &format!("/dev/{id}")])
+                    .output()
+                    .ok()
+            })
+            .and_then(|out| serde_json::from_slice::<Value>(&out.stdout).ok());
+        if !data.is_some_and(|data| apply_smart(disk, &data)) {
+            f.warnings
+                .push(format!("{} の SMART 詳細を取得できませんでした", disk.name));
+        }
+    });
     if f.disks.is_empty() {
         f.warnings
             .push("内蔵ディスクの情報を取得できませんでした".into());
+    } else if smartctl.is_none() {
+        f.warnings.push("SMART 詳細は未取得です。必要なら brew install smartmontools で smartctl を追加してください".into());
+    } else if f.is_admin {
+        f.warnings
+            .push("root 実行時は Homebrew の smartctl を使用しません".into());
     }
     f.battery = parse_battery(&root);
+    if f.battery.max_capacity_pct.is_none()
+        && let Ok(raw) = run("ioreg", &["-r", "-c", "AppleSmartBattery", "-w0"])
+    {
+        supplement_battery(&mut f.battery, &raw);
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -381,11 +487,11 @@ pub fn collect_reports(f: &mut Facts, period_days: u32) {
     const DIR: &str = "/Library/Logs/DiagnosticReports";
     let mut files = Vec::new();
     for dir in [DIR.to_string(), format!("{DIR}/Retired")] {
-        match list_files(std::path::Path::new(&dir)) {
+        match list_files(std::path::Path::new(&dir), dir != DIR) {
             Ok(mut v) => files.append(&mut v),
             Err(e) => {
                 f.warnings.push(format!(
-                    "診断レポート {dir} を読めませんでした: {e}（管理者アカウントで実行するか、sudo を付けて実行してください）"
+                    "診断レポート {dir} を読めませんでした: {e}（管理者アカウントでの実行を推奨します）"
                 ));
                 f.events.insert("kernel_panic".into(), None);
                 f.events.insert("jetsam_events".into(), None);
@@ -399,24 +505,31 @@ pub fn collect_reports(f: &mut Facts, period_days: u32) {
     f.events.insert("jetsam_events".into(), Some(counts.jetsam));
 }
 
-/// フォルダ内のファイル。フォルダがなければ空
+/// 読み取りエラーを「異常 0 件」として扱わない。
 #[cfg(target_os = "macos")]
-fn list_files(dir: &std::path::Path) -> std::io::Result<Vec<ReportFile>> {
+fn list_files(dir: &std::path::Path, optional: bool) -> std::io::Result<Vec<ReportFile>> {
+    let mut files = Vec::new();
     let entries = match std::fs::read_dir(dir) {
-        Ok(e) => e,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(e),
+        Err(e) if optional && e.kind() == std::io::ErrorKind::NotFound => return Ok(files),
+        result => result?,
     };
-    Ok(entries
-        .flatten()
-        .filter_map(|e| {
-            let mtime = e.metadata().ok()?.modified().ok()?;
-            Some(ReportFile {
-                name: e.file_name().to_string_lossy().into_owned(),
-                modified: mtime.into(),
-            })
-        })
-        .collect())
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !(name.ends_with(".panic")
+            || (name.starts_with("JetsamEvent-") && name.ends_with(".ips")))
+        {
+            continue;
+        }
+        let meta = entry.metadata()?;
+        if meta.is_file() {
+            files.push(ReportFile {
+                name,
+                modified: meta.modified()?.into(),
+            });
+        }
+    }
+    Ok(files)
 }
 
 #[cfg(test)]
@@ -477,6 +590,71 @@ mod tests {
     }
 
     #[test]
+    fn battery_fallback_only_with_comparable_capacities() {
+        let mut b = BatteryInfo::default();
+        let raw = "  |   \"DesignCapacity\" = 5000\n  |   \"MaxCapacity\" = 100";
+        supplement_battery(&mut b, raw);
+        assert_eq!(b.max_capacity_pct, None);
+        let raw = format!("{raw}\n  |   \"AppleRawMaxCapacity\" = 3650");
+        supplement_battery(&mut b, &raw);
+        assert_eq!(b.max_capacity_pct, Some(73.0));
+        assert_eq!(b.source, "ioreg");
+        let mut original = parse_battery(&profiler());
+        supplement_battery(&mut original, &raw);
+        assert_eq!(original.max_capacity_pct, Some(77.0));
+        assert_eq!(parse_percent("NaN%"), None);
+    }
+
+    #[test]
+    fn smart_details_follow_device_id_and_affect_rank() {
+        use crate::config::{Config, Grade, Os};
+        let root = json!({"SPNVMeDataType":[{"_items":[
+            {"_name":"SSD","bsd_name":"disk2","smart_status":"verified"},
+            {"_name":"SSD","bsd_name":"disk1","smart_status":"Verified"},
+            {"_name":"SSD","bsd_name":"disk3","removable_media":"yes"}
+        ]}]});
+        let disks = parse_disks(&root, |id, d| match id {
+            Some("disk2") => assert!(apply_smart(
+                d,
+                &json!({"nvme_smart_health_information_log":{
+                    "percentage_used":30,"media_errors":1,"power_on_hours":1200,"temperature":35
+                }})
+            )),
+            Some("disk1") => assert!(!apply_smart(d, &json!({}))),
+            _ => panic!("unexpected disk"),
+        });
+        assert_eq!(disks[0].temperature, Some(35.0));
+        assert_eq!(disks[1].wear, None);
+        let f = crate::facts::Facts {
+            disks,
+            os: Os::Macos,
+            ..Default::default()
+        };
+        let mut cfg = Config::default_embedded();
+        cfg.retain_os(f.os);
+        let v = f.to_values(&cfg.os_support, chrono::Local::now().date_naive());
+        assert_eq!(v["disk_health"], Some(0.0));
+        assert_eq!(v["disk_wear"], Some(30.0));
+        assert_eq!(v["power_on_hours"], Some(1200.0));
+        assert_eq!(v["disk_uncorrected_errors"], Some(1.0));
+        assert_eq!(crate::scoring::evaluate(&cfg, &v).rank, Some(Grade::D));
+    }
+
+    #[test]
+    fn smart_failure_wins_and_partitions_are_rejected() {
+        assert_eq!(disk_id(&json!({"bsd_name":"disk0s1"})), None);
+        assert_eq!(disk_id(&json!({"bsd_name":"disk"})), None);
+        let mut d = DiskInfo {
+            health_status: Some(0),
+            ..Default::default()
+        };
+        for passed in [false, true] {
+            apply_smart(&mut d, &json!({"smart_status":{"passed":passed}}));
+            assert_eq!(d.health_status, Some(2));
+        }
+    }
+
+    #[test]
     fn hardware_model_and_serial() {
         let hw = parse_hardware(&profiler()).unwrap();
         assert_eq!(hw.serial.as_deref(), Some("ABCDE12345"));
@@ -503,7 +681,7 @@ mod tests {
 
     #[test]
     fn disks_skip_removable_and_map_smart_status() {
-        let d = parse_disks(&profiler());
+        let d = parse_disks(&profiler(), |_, _| {});
         assert_eq!(d.len(), 2);
         assert_eq!(d[0].name, "APPLE SSD AP0512R");
         assert_eq!(d[0].bus_type, "NVMe");
@@ -519,7 +697,7 @@ mod tests {
         let root = json!({ "SPNVMeDataType": [{ "_items": [
             { "_name": "x", "smart_status": "Not Supported" }
         ]}]});
-        assert_eq!(parse_disks(&root)[0].health_status, None);
+        assert_eq!(parse_disks(&root, |_, _| {})[0].health_status, None);
     }
 
     #[test]
@@ -620,6 +798,14 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "macos")]
+    fn missing_primary_report_directory_is_not_zero_events() {
+        let path = std::env::temp_dir().join(format!("missing-reports-{}", std::process::id()));
+        assert!(list_files(&path, false).is_err());
+        assert!(list_files(&path, true).unwrap().is_empty());
+    }
+
+    #[test]
     fn report_counts_within_period() {
         let now = t("2026-12-04T00:00:00Z");
         let f = |n: &str, ts: &str| ReportFile {
@@ -636,6 +822,7 @@ mod tests {
             f("Kernel_2026-10-01-101010.panic", "2026-10-01T10:10:10Z"),
             f("JetsamEvent-2026-11-30-082706.ips", "2026-11-30T08:27:06Z"),
             f("JetsamEvent-2026-09-30-082706.ips", "2026-09-30T08:27:06Z"),
+            f("Kernel_future.panic", "2026-12-05T10:10:10Z"),
             // 数えないもの
             f("Chrome_2026-12-01-101010.diag", "2026-12-01T10:10:10Z"),
             f("JetsamEvent-2026-12-01-101010.diag", "2026-12-01T10:10:10Z"),

@@ -133,7 +133,6 @@ pub fn render_console(cfg: &Config, f: &Facts, e: &Evaluation) -> String {
     let _ = writeln!(o, "{thin}");
     let _ = writeln!(o, " [補足]");
     for d in &f.disks {
-        // macOS では温度を集めないので、温度の欄は Windows だけに出す
         let temp = if f.os == Os::Windows {
             format!(
                 " 温度 {}℃ 最高 {}℃",
@@ -141,7 +140,8 @@ pub fn render_console(cfg: &Config, f: &Facts, e: &Evaluation) -> String {
                 d.temperature_max.map_or("-".into(), |v| format!("{v:.0}")),
             )
         } else {
-            String::new()
+            d.temperature
+                .map_or_else(String::new, |v| format!(" 温度 {v:.0}℃"))
         };
         let _ = writeln!(
             o,
@@ -159,10 +159,14 @@ pub fn render_console(cfg: &Config, f: &Facts, e: &Evaluation) -> String {
             &f.battery.source
         };
         let n = |v: Option<f64>| v.map_or("-".into(), |v| format!("{v:.0}"));
-        if let Some(pct) = f.battery.max_capacity_pct {
+        if f.os == Os::Macos {
+            let pct = f
+                .battery
+                .max_capacity_pct
+                .map_or_else(|| "取得不可".into(), |v| format!("{v}%"));
             let _ = writeln!(
                 o,
-                "   バッテリー: 最大容量 {pct:.0}% / サイクル {} / 状態 {} （取得元: {source}）",
+                "   バッテリー: 最大容量 {pct} / サイクル {} / 状態 {} （取得元: {source}）",
                 n(f.battery.cycle_count),
                 f.battery.condition.as_deref().unwrap_or("-"),
             );
@@ -325,21 +329,32 @@ pub fn write_files(
         .join(",");
 
     // 既存ファイルと列構成が違う（設定を変えた）場合は別ファイルにする
+    let stem = match f.os {
+        Os::Windows => "summary",
+        Os::Macos => "summary_mac",
+    };
     let mut n = 0;
     let csv_path = loop {
         let p = if n == 0 {
-            dir.join("summary.csv")
+            dir.join(format!("{stem}.csv"))
         } else {
-            dir.join(format!("summary_{n}.csv"))
+            dir.join(format!("{stem}_{n}.csv"))
         };
-        match std::fs::read(&p) {
-            Err(_) => break p,
-            Ok(bytes) => {
-                let text = String::from_utf8_lossy(
-                    bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes),
-                )
-                .into_owned();
-                if text.lines().next() == Some(header.as_str()) {
+        match std::fs::File::open(&p) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => break p,
+            Err(e) => return Err(format!("{} を開けません: {e}", p.display())),
+            Ok(file) => {
+                use std::io::BufRead;
+                let mut first = Vec::new();
+                std::io::BufReader::new(file)
+                    .read_until(b'\n', &mut first)
+                    .map_err(|e| format!("{} の見出しを読めません: {e}", p.display()))?;
+                if String::from_utf8_lossy(&first)
+                    .trim_start_matches('\u{feff}')
+                    .lines()
+                    .next()
+                    == Some(header.as_str())
+                {
                     break p;
                 }
             }
@@ -512,10 +527,39 @@ mod tests {
     }
 
     #[test]
+    fn csv_separates_platforms_and_changed_headers() {
+        let dir = temp_dir("platform_csv");
+        let today = chrono::Local::now().date_naive();
+        let save = |os, change_header| {
+            let mut cfg = Config::default_embedded();
+            cfg.retain_os(os);
+            if change_header {
+                cfg.metrics.pop();
+            }
+            let f = Facts {
+                os,
+                ..Default::default()
+            };
+            let e = evaluate(&cfg, &f.to_values(&cfg.os_support, today));
+            let w = write_files(&dir, &cfg, "embedded", &f, &e, today).unwrap();
+            assert_eq!(csv_header(&cfg).len(), csv_row(&f, &e).len());
+            w.csv
+        };
+        assert_eq!(save(Os::Macos, false), dir.join("summary_mac.csv"));
+        assert_eq!(save(Os::Windows, false), dir.join("summary.csv"));
+        assert_eq!(save(Os::Macos, true), dir.join("summary_mac_1.csv"));
+        let csv = save(Os::Macos, false);
+        assert_eq!(std::fs::read_to_string(csv).unwrap().lines().count(), 3);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn writes_files_and_appends() {
         let cfg = Config::default_embedded();
-        let mut f = Facts::default();
-        f.hostname = "TEST-PC".into();
+        let f = Facts {
+            hostname: "TEST-PC".into(),
+            ..Default::default()
+        };
         let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 27).unwrap();
         let e = evaluate(&cfg, &f.to_values(&cfg.os_support, today));
         let dir = temp_dir("writes_files_and_appends");

@@ -64,13 +64,12 @@ pub fn format_value(def: &MetricDef, v: Option<f64>) -> String {
     let Some(v) = v else {
         return "取得不可".to_string();
     };
-    if v.fract() == 0.0 {
-        if let Some(l) = def.value_labels.get(&format!("{}", v as i64)) {
-            return l.clone();
-        }
-    }
     let num = if v.fract() == 0.0 {
-        format!("{}", v as i64)
+        let key = (v as i64).to_string();
+        if let Some(label) = def.value_labels.get(&key) {
+            return label.clone();
+        }
+        key
     } else {
         format!("{v:.1}")
     };
