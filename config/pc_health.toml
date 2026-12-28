@@ -10,8 +10,9 @@ period_days = 30
 
 # ---------------------------------------------------------------------
 # 総合ランクの決め方
-#   総合ランク = 取得できた指標のうち、いちばん悪いランク
+#   総合ランク = 取得できた総合評価対象の指標のうち、いちばん悪いランク
 #   A: すべて良好 / B: 軽い注意点あり / C: 劣化 / D: 貸出不可
+#   affects_overall = false の指標は軸別評価に残し、総合ランクと B 件数から除外する
 #   さらに、B の指標がこの数以上あるときは、総合ランクを C にする
 # ---------------------------------------------------------------------
 [rank]
@@ -274,6 +275,7 @@ else_grade = "D"
 # ---------------- 保守状態 ----------------
 [[metrics]]
 key = "days_since_patch"
+affects_overall = false
 label = "最終パッチ適用からの日数"
 unit = "日"
 category = "maintenance"
@@ -283,6 +285,7 @@ else_grade = "C"
 
 [[metrics]]
 key = "wu_failures"
+affects_overall = false
 os = ["windows"]
 label = "Windows Update失敗(20)"
 unit = "件"
