@@ -105,6 +105,7 @@ pub struct MetricDef {
     #[serde(default)]
     pub unit: String,
     pub category: String,
+    pub affects_overall: Option<bool>,
     pub direction: Direction,
     pub bands: Vec<Band>,
     pub else_grade: Grade,
@@ -113,6 +114,16 @@ pub struct MetricDef {
     /// この指標を使う OS。省略すると全 OS で使う
     #[serde(default = "all_os")]
     pub os: Vec<Os>,
+}
+
+impl MetricDef {
+    pub fn affects_overall(&self) -> bool {
+        // 旧版の設定ファイルでも更新関連の指標を参考扱いにする
+        self.affects_overall.unwrap_or(!matches!(
+            self.key.as_str(),
+            "days_since_patch" | "wu_failures"
+        ))
+    }
 }
 
 fn all_os() -> Vec<Os> {

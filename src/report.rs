@@ -115,16 +115,29 @@ pub fn render_console(cfg: &Config, f: &Facts, e: &Evaluation) -> String {
         );
     }
 
+    if !e.actions.is_empty() {
+        let _ = writeln!(o, "{thin}");
+        let _ = writeln!(o, " [貸出前の対応事項]");
+        for action in &e.actions {
+            let _ = writeln!(o, "  - {action}");
+        }
+    }
+
     for c in &e.categories {
         let _ = writeln!(o, "{thin}");
         let _ = writeln!(o, " [{}]", c.label);
         for m in e.metrics.iter().filter(|m| m.category == c.key) {
             let _ = writeln!(
                 o,
-                "  {} {} {}",
+                "  {} {} {}{}",
                 grade_str(m.grade),
                 pad(&m.label, 32),
-                m.display
+                m.display,
+                if m.affects_overall {
+                    ""
+                } else {
+                    "（参考・総合評価の対象外）"
+                }
             );
         }
     }
@@ -215,7 +228,7 @@ pub fn render_console(cfg: &Config, f: &Facts, e: &Evaluation) -> String {
     );
     let _ = writeln!(
         o,
-        "         総合はいちばん悪い指標のランク（B が {} 件以上なら C）",
+        "         総合は対象指標の最低ランク（B が {} 件以上なら C）",
         cfg.rank.b_count_for_c
     );
     o
@@ -258,6 +271,7 @@ fn csv_header(cfg: &Config) -> Vec<String> {
         h.push(m.label.clone());
         h.push(format!("{}_ランク", m.label));
     }
+    h.push("貸出前の対応事項".into());
     h.push("注意".into());
     h
 }
@@ -283,6 +297,7 @@ fn csv_row(f: &Facts, e: &Evaluation) -> Vec<String> {
         r.push(num(m.value));
         r.push(grade_str(m.grade).to_string());
     }
+    r.push(e.actions.join(" / "));
     r.push(f.warnings.join(" / "));
     r
 }
@@ -315,7 +330,6 @@ pub fn write_files(
         sanitize(f.serial.as_deref().unwrap_or(&f.hostname)),
         today.format("%Y%m%d")
     );
-    let json_path = write_new_json(dir, &base, json.as_bytes())?;
 
     let header = csv_header(cfg)
         .iter()
@@ -328,87 +342,76 @@ pub fn write_files(
         .collect::<Vec<_>>()
         .join(",");
 
-    // 既存ファイルと列構成が違う（設定を変えた）場合は別ファイルにする
-    let stem = match f.os {
-        Os::Windows => "summary",
-        Os::Macos => "summary_mac",
-    };
-    let mut n = 0;
-    let csv_path = loop {
-        let p = if n == 0 {
-            dir.join(format!("{stem}.csv"))
-        } else {
-            dir.join(format!("{stem}_{n}.csv"))
-        };
-        match std::fs::File::open(&p) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => break p,
-            Err(e) => return Err(format!("{} を開けません: {e}", p.display())),
-            Ok(file) => {
-                use std::io::BufRead;
-                let mut first = Vec::new();
-                std::io::BufReader::new(file)
-                    .read_until(b'\n', &mut first)
-                    .map_err(|e| format!("{} の見出しを読めません: {e}", p.display()))?;
-                if String::from_utf8_lossy(&first)
-                    .trim_start_matches('\u{feff}')
-                    .lines()
-                    .next()
-                    == Some(header.as_str())
-                {
-                    break p;
-                }
-            }
-        }
-        n += 1;
-    };
-
-    let is_new = !csv_path.exists();
-    let mut buf = Vec::new();
-    if is_new {
-        buf.extend_from_slice(&[0xEF, 0xBB, 0xBF]); // Excel で文字化けしないよう BOM を付ける
-        buf.extend_from_slice(header.as_bytes());
-        buf.extend_from_slice(b"\r\n");
-    }
-    buf.extend_from_slice(row.as_bytes());
-    buf.extend_from_slice(b"\r\n");
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&csv_path)
-        .map_err(|err| format!("{} を開けません: {err}", csv_path.display()))?;
-    file.write_all(&buf)
-        .map_err(|err| format!("{} に書き込めません: {err}", csv_path.display()))?;
-
-    Ok(Written {
-        json: json_path,
-        csv: csv_path,
-    })
+    // Excel 用に UTF-8 BOM と CRLF を付ける
+    let csv = format!("\u{feff}{header}\r\n{row}\r\n");
+    write_pair(dir, &base, json.as_bytes(), csv.as_bytes())
 }
 
-/// `<base>.json` を新規作成して書き込む。既にあれば `<base>_2.json`、`_3`… と進める（上書きしない）
-fn write_new_json(dir: &Path, base: &str, data: &[u8]) -> Result<PathBuf, String> {
-    let mut n = 1;
-    loop {
-        let name = if n == 1 {
-            format!("{base}.json")
+/// 両方を新規作成できる連番を使う。片方だけ残っている場合も上書きしない。
+fn write_pair(dir: &Path, base: &str, json: &[u8], csv: &[u8]) -> Result<Written, String> {
+    use std::fs::File;
+    use std::io::ErrorKind;
+
+    for n in 1u64.. {
+        let stem = if n == 1 {
+            base.to_owned()
         } else {
-            format!("{base}_{n}.json")
+            format!("{base}_{n}")
         };
-        let path = dir.join(name);
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
-            Ok(mut file) => {
-                file.write_all(data)
-                    .map_err(|err| format!("{} に書き込めません: {err}", path.display()))?;
-                return Ok(path);
+        let paths = Written {
+            json: dir.join(format!("{stem}.json")),
+            csv: dir.join(format!("{stem}.csv")),
+        };
+        let mut json_file = match File::create_new(&paths.json) {
+            Ok(file) => file,
+            Err(err) if err.kind() == ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(format!("{} を作成できません: {err}", paths.json.display())),
+        };
+        let mut csv_file = match File::create_new(&paths.csv) {
+            Ok(file) => file,
+            Err(err) => {
+                drop(json_file);
+                cleanup_after_csv_create_error(&paths, err)?;
+                continue;
             }
-            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
-            Err(err) => return Err(format!("{} を開けません: {err}", path.display())),
+        };
+        let result = json_file
+            .write_all(json)
+            .map_err(|err| (&paths.json, err))
+            .and_then(|_| csv_file.write_all(csv).map_err(|err| (&paths.csv, err)));
+        if let Err((path, err)) = result {
+            drop((json_file, csv_file));
+            let message = format!("{} に書き込めません: {err}", path.display());
+            return Err(cleanup_failed_pair(&paths, message));
+        }
+        return Ok(paths);
+    }
+    unreachable!()
+}
+
+/// 今回作成した JSON だけを削除し、CSV の名前が重複した場合のみ次の連番へ進む。
+fn cleanup_after_csv_create_error(paths: &Written, err: std::io::Error) -> Result<(), String> {
+    let message = format!("{} を作成できません: {err}", paths.csv.display());
+    if let Err(cleanup_err) = std::fs::remove_file(&paths.json) {
+        return Err(format!(
+            "{message}\n{} を削除できません: {cleanup_err}",
+            paths.json.display()
+        ));
+    }
+    if err.kind() == std::io::ErrorKind::AlreadyExists {
+        Ok(())
+    } else {
+        Err(message)
+    }
+}
+
+fn cleanup_failed_pair(paths: &Written, mut message: String) -> String {
+    for path in [&paths.json, &paths.csv] {
+        if let Err(err) = std::fs::remove_file(path) {
+            let _ = write!(message, "\n{} を削除できません: {err}", path.display());
         }
     }
+    message
 }
 
 fn sanitize(s: &str) -> String {
@@ -527,49 +530,110 @@ mod tests {
     }
 
     #[test]
-    fn csv_separates_platforms_and_changed_headers() {
-        let dir = temp_dir("platform_csv");
-        let today = chrono::Local::now().date_naive();
-        let save = |os, change_header| {
+    fn each_run_writes_one_matching_pair_with_actions() {
+        let dir = temp_dir("report_pairs");
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 25).unwrap();
+        for (os, stem) in [
+            (Os::Windows, "TEST_20261225"),
+            (Os::Macos, "TEST_20261225_2"),
+        ] {
             let mut cfg = Config::default_embedded();
             cfg.retain_os(os);
-            if change_header {
-                cfg.metrics.pop();
-            }
             let f = Facts {
                 os,
+                serial: Some("TEST".into()),
+                last_patch_date: today.checked_sub_days(chrono::Days::new(72)),
                 ..Default::default()
             };
             let e = evaluate(&cfg, &f.to_values(&cfg.os_support, today));
             let w = write_files(&dir, &cfg, "embedded", &f, &e, today).unwrap();
+            assert_eq!(w.json, dir.join(format!("{stem}.json")));
+            assert_eq!(w.csv, dir.join(format!("{stem}.csv")));
             assert_eq!(csv_header(&cfg).len(), csv_row(&f, &e).len());
-            w.csv
-        };
-        assert_eq!(save(Os::Macos, false), dir.join("summary_mac.csv"));
-        assert_eq!(save(Os::Windows, false), dir.join("summary.csv"));
-        assert_eq!(save(Os::Macos, true), dir.join("summary_mac_1.csv"));
-        let csv = save(Os::Macos, false);
-        assert_eq!(std::fs::read_to_string(csv).unwrap().lines().count(), 3);
+            let csv = std::fs::read_to_string(w.csv).unwrap();
+            assert!(csv.starts_with('\u{feff}'));
+            assert_eq!(csv.lines().count(), 2);
+            assert!(csv.contains("貸出前の対応事項"));
+            let console = render_console(&cfg, &f, &e);
+            assert!(console.contains("総合評価の対象外"));
+            let json: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(w.json).unwrap()).unwrap();
+            let action = json["evaluation"]["actions"][0].as_str().unwrap();
+            assert!(action.contains("72日"));
+            assert!(csv.contains(action) && console.contains(action));
+        }
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 4);
         let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
-    fn writes_files_and_appends() {
-        let cfg = Config::default_embedded();
-        let f = Facts {
-            hostname: "TEST-PC".into(),
-            ..Default::default()
+    fn csv_create_error_survives_json_cleanup_failure() {
+        let dir = temp_dir("csv_create_error");
+        let paths = Written {
+            json: dir.join("test.json"),
+            csv: dir.join("test.csv"),
         };
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 27).unwrap();
-        let e = evaluate(&cfg, &f.to_values(&cfg.os_support, today));
-        let dir = temp_dir("writes_files_and_appends");
-        let w1 = write_files(&dir, &cfg, "embedded", &f, &e, today).unwrap();
-        let w2 = write_files(&dir, &cfg, "embedded", &f, &e, today).unwrap();
-        assert_eq!(w1.csv, w2.csv);
-        let text = std::fs::read_to_string(&w1.csv).unwrap();
-        assert_eq!(text.lines().count(), 3);
-        assert!(w1.json.exists());
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&paths.json).unwrap();
+        let cleanup_err = std::fs::remove_file(&paths.json).unwrap_err();
+        let create_err = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "CSV 作成拒否");
+        let message = cleanup_after_csv_create_error(&paths, create_err).unwrap_err();
+        assert_eq!(
+            message,
+            format!(
+                "{} を作成できません: CSV 作成拒否\n{} を削除できません: {cleanup_err}",
+                paths.csv.display(),
+                paths.json.display()
+            )
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn cleanup_reports_each_failure_and_still_removes_the_other_file() {
+        let dir = temp_dir("failed_pair");
+        let paths = Written {
+            json: dir.join("test.json"),
+            csv: dir.join("test.csv"),
+        };
+        // ディレクトリを使い、実行ユーザーの権限に依存せず remove_file を失敗させる。
+        std::fs::create_dir_all(&paths.json).unwrap();
+        std::fs::create_dir(&paths.csv).unwrap();
+        let original = "書き込み失敗";
+        let message = cleanup_failed_pair(&paths, original.into());
+        assert!(message.starts_with(original));
+        for path in [&paths.json, &paths.csv] {
+            let err = std::fs::remove_file(path).unwrap_err();
+            assert!(message.contains(&format!("{} を削除できません: {err}", path.display())));
+        }
+
+        std::fs::remove_dir(&paths.csv).unwrap();
+        std::fs::write(&paths.csv, "partial").unwrap();
+        let message = cleanup_failed_pair(&paths, original.into());
+        assert!(message.contains("test.json"));
+        assert!(!message.contains("test.csv"));
+        assert!(!paths.csv.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn existing_single_files_are_preserved() {
+        let dir = temp_dir("partial_pair");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("test.csv"), "old csv").unwrap();
+        std::fs::write(dir.join("test_2.json"), "old json").unwrap();
+        let w = write_pair(&dir, "test", b"new json", b"new csv").unwrap();
+        assert_eq!(w.json, dir.join("test_3.json"));
+        assert_eq!(w.csv, dir.join("test_3.csv"));
+        assert_eq!(
+            std::fs::read_to_string(dir.join("test.csv")).unwrap(),
+            "old csv"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("test_2.json")).unwrap(),
+            "old json"
+        );
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 4);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
 

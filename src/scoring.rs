@@ -9,6 +9,7 @@ pub struct MetricResult {
     pub key: String,
     pub label: String,
     pub category: String,
+    pub affects_overall: bool,
     pub value: Option<f64>,
     pub display: String,
     /// 取得できなかった指標は None
@@ -31,6 +32,7 @@ pub struct Evaluation {
     pub rank: Option<Grade>,
     /// 総合ランクを決めた理由（A のときは空）
     pub reasons: Vec<String>,
+    pub actions: Vec<String>,
     pub categories: Vec<CategoryResult>,
     pub metrics: Vec<MetricResult>,
 }
@@ -92,6 +94,7 @@ pub fn evaluate(cfg: &Config, values: &BTreeMap<String, Option<f64>>) -> Evaluat
                 .filter(|v| v.is_finite());
             MetricResult {
                 key: def.key.clone(),
+                affects_overall: def.affects_overall(),
                 label: def.label.clone(),
                 category: def.category.clone(),
                 value,
@@ -117,7 +120,20 @@ pub fn evaluate(cfg: &Config, values: &BTreeMap<String, Option<f64>>) -> Evaluat
         .collect();
 
     let (rank, reasons) = overall(cfg, &metrics);
+    let actions = metrics
+        .iter()
+        .filter(|m| matches!(m.grade, Some(Grade::B | Grade::C | Grade::D)))
+        .filter_map(|m| {
+            let advice = match m.key.as_str() {
+                "days_since_patch" => "OS の更新を確認し、適用後に再診断してください",
+                "wu_failures" => "Windows Update の履歴を確認し、未解決の更新を再試行してください",
+                _ => return None,
+            };
+            Some(format!("{}: {}。{advice}", m.label, m.display))
+        })
+        .collect();
     Evaluation {
+        actions,
         rank,
         reasons,
         categories,
@@ -127,12 +143,13 @@ pub fn evaluate(cfg: &Config, values: &BTreeMap<String, Option<f64>>) -> Evaluat
 
 /// 総合ランクと、その理由を求める
 fn overall(cfg: &Config, metrics: &[MetricResult]) -> (Option<Grade>, Vec<String>) {
-    let Some(worst) = metrics.iter().filter_map(|m| m.grade).max() else {
+    let eligible = metrics.iter().filter(|m| m.affects_overall);
+    let Some(worst) = eligible.clone().filter_map(|m| m.grade).max() else {
         return (None, Vec::new());
     };
     let with = |g: Grade| {
-        metrics
-            .iter()
+        eligible
+            .clone()
             .filter(move |m| m.grade == Some(g))
             .map(|m| format!("{}: {}", m.label, m.display))
     };
@@ -259,6 +276,59 @@ mod tests {
         let e = eval_with(&[("os_supported", Some(0.0))]);
         assert_eq!(e.rank, Some(D));
         assert_eq!(e.reasons, vec!["OSサポート状況: サポート終了"]);
+    }
+
+    #[test]
+    fn updates_are_actionable_but_do_not_lower_rank() {
+        let e = eval_with(&[
+            ("days_since_patch", Some(72.0)),
+            ("battery_health", Some(75.2)),
+        ]);
+        assert_eq!(e.rank, Some(B));
+        assert_eq!(e.reasons.len(), 1);
+        assert!(e.reasons[0].contains("75.2%"));
+        assert_eq!(
+            e.categories
+                .iter()
+                .find(|c| c.key == "maintenance")
+                .unwrap()
+                .grade,
+            Some(C)
+        );
+        assert!(e.actions[0].contains("72日"));
+
+        let e = eval_with(&[
+            ("days_since_patch", Some(31.0)),
+            ("wu_failures", Some(1.0)),
+            ("disk_wear", Some(30.0)),
+        ]);
+        assert_eq!(e.rank, Some(B));
+        assert_eq!(e.reasons.len(), 1);
+        assert_eq!(e.actions.len(), 2);
+
+        let e = eval_with(&[("wu_failures", Some(3.0)), ("days_since_patch", Some(61.0))]);
+        assert_eq!(e.rank, Some(A));
+        assert!(e.reasons.is_empty());
+        assert_eq!(e.actions.len(), 2);
+        assert!(
+            eval_with(&[("days_since_patch", Some(30.0)), ("wu_failures", None)])
+                .actions
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn reference_only_metrics_do_not_supply_a_rank_unless_enabled() {
+        let old = crate::config::DEFAULT_CONFIG.replace("affects_overall = false", "");
+        let mut c = Config::from_str(&old).unwrap();
+        let values = BTreeMap::from([("days_since_patch".into(), Some(72.0))]);
+        assert_eq!(evaluate(&c, &values).rank, None);
+        c.metrics
+            .iter_mut()
+            .find(|m| m.key == "days_since_patch")
+            .unwrap()
+            .affects_overall = Some(true);
+        assert_eq!(evaluate(&c, &values).rank, Some(C));
     }
 
     #[test]
